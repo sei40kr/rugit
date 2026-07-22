@@ -80,6 +80,41 @@ theme! {
     help_border:     Color::Cyan     => "help-border",
 }
 
+// ---------------------------------------------------------------------------
+// Built-in presets
+//
+// A preset is a named `Theme` constructor living in its own file. `theme =
+// "<name>"` in config.toml picks the base theme; `[colors]` overrides still
+// layer on top. Adding one is two edits: a new `src/theme/<name>.rs` exposing
+// `pub(super) fn build() -> Theme`, and a row in `PRESETS`.
+// ---------------------------------------------------------------------------
+
+impl Theme {
+    /// The built-in preset for `name`, or `None` if there is no such preset.
+    pub fn preset(name: &str) -> Option<Theme> {
+        PRESETS
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, build)| build())
+    }
+}
+
+/// A built-in preset: its config name and a constructor for the full theme.
+pub type Preset = (&'static str, fn() -> Theme);
+
+/// Every built-in preset. The single source of truth for `Theme::preset` and
+/// for enumerating names in warnings/help.
+pub const PRESETS: &[Preset] = &[];
+
+/// Comma-separated preset names, for warning messages.
+pub fn preset_names() -> String {
+    PRESETS
+        .iter()
+        .map(|(n, _)| *n)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -100,5 +135,10 @@ mod tests {
         let mut t = Theme::default();
         assert!(t.set("no-such-role", "red").is_err());
         assert!(t.set("diff-add", "not-a-color").is_err());
+    }
+
+    #[test]
+    fn preset_returns_none_for_unknown_name() {
+        assert!(Theme::preset("no-such-theme").is_none());
     }
 }

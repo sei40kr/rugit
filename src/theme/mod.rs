@@ -7,6 +7,10 @@ use std::str::FromStr;
 
 use ratatui::style::Color;
 
+// One theme per file: each `<name>.rs` here exposes `pub(super) fn build() ->
+// Theme` and gets one row in `PRESETS` below.
+mod tokyo_night;
+
 macro_rules! theme {
     ($($field:ident: $default:expr => $key:literal),+ $(,)?) => {
         #[derive(Debug, Clone)]
@@ -104,7 +108,7 @@ pub type Preset = (&'static str, fn() -> Theme);
 
 /// Every built-in preset. The single source of truth for `Theme::preset` and
 /// for enumerating names in warnings/help.
-pub const PRESETS: &[Preset] = &[];
+pub const PRESETS: &[Preset] = &[("tokyo-night", tokyo_night::build)];
 
 /// Comma-separated preset names, for warning messages.
 pub fn preset_names() -> String {
@@ -113,6 +117,12 @@ pub fn preset_names() -> String {
         .map(|(n, _)| *n)
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// `0xRRGGBB` literal to a truecolor `Color`. Keeps the per-theme palette
+/// tables readable; shared by every file in this module.
+pub(super) const fn rgb(hex: u32) -> Color {
+    Color::Rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
 
 #[cfg(test)]
@@ -138,7 +148,18 @@ mod tests {
     }
 
     #[test]
-    fn preset_returns_none_for_unknown_name() {
+    fn preset_resolves_known_and_rejects_unknown() {
+        let t = Theme::preset("tokyo-night").expect("tokyo-night preset exists");
+        assert_eq!(t.diff_add, Color::Rgb(0x73, 0xda, 0xca)); // vc-added green
         assert!(Theme::preset("no-such-theme").is_none());
+        assert!(preset_names().contains("tokyo-night"));
+    }
+
+    #[test]
+    fn colors_override_layers_on_top_of_a_preset() {
+        // A `[colors]` entry must still win over the chosen preset.
+        let mut t = Theme::preset("tokyo-night").unwrap();
+        t.set("diff-add", "#010203").unwrap();
+        assert_eq!(t.diff_add, Color::Rgb(1, 2, 3));
     }
 }

@@ -126,6 +126,8 @@ is optional; invalid entries produce a startup warning instead of an error.
 
 ```toml
 scrolloff = 3
+theme = "tokyo-night"  # a built-in preset; the base for the [colors] below.
+                       # A top-level key, so it must come before any [table].
 
 [keys.global]
 "g r" = "refresh"     # space-separated key sequences are supported
@@ -134,12 +136,16 @@ scrolloff = 3
 [keys.status]
 "s" = "stage"
 
-[colors]               # role names: see src/theme.rs
+[colors]               # role names: see src/theme/mod.rs
 diff-add     = "green" # color names, "#rrggbb", or 256-color indexes ("42")
 cursor-bg    = "#3a3a3a"
 search-match-bg = "magenta"   # bg of search matches
 search-match-fg = "lightcyan" # fg of search matches
 ```
+
+A built-in `theme` preset supplies a full palette as the base; any `[colors]`
+entries then override individual roles on top of it. Bundled presets:
+`tokyo-night`.
 
 Command names for remapping are listed in the help buffer (`?`).
 

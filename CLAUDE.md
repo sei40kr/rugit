@@ -83,6 +83,8 @@ drive the TUI headlessly, run it in a PTY and pipe keystrokes:
 ## User config
 
 `~/.config/rugit/config.toml` (`$XDG_CONFIG_HOME` respected): `scrolloff`,
+`theme` (a built-in preset name, e.g. `"tokyo-night"`; see `theme::PRESETS`),
 `[keys.global]` / `[keys.status]` (Emacs-style key notation, space-separated
-sequences), `[colors]` (role name → color name / `#rrggbb` / 256-color
-index). Invalid entries become startup warnings, never errors.
+sequences), `[colors]` (role name → color name / `#rrggbb` / 256-color index,
+layered on top of the chosen preset). Invalid entries become startup warnings,
+never errors.

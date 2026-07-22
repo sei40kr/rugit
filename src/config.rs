@@ -2,6 +2,8 @@
 //!
 //! ```toml
 //! scrolloff = 3
+//! theme = "tokyo-night"  # a built-in preset (see theme::PRESETS); top-level,
+//!                        # so it must precede any [table] header
 //!
 //! [keys.global]
 //! "g"   = "refresh"
@@ -14,7 +16,7 @@
 //! "x" = "todo-drop"
 //!
 //! [colors]            # role names: see src/theme/mod.rs
-//! diff-add  = "green"
+//! diff-add  = "green"  # layered on top of the chosen preset
 //! cursor-bg = "#3a3a3a"
 //! key       = "42"    # 256-color index
 //! ```

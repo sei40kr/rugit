@@ -115,7 +115,9 @@ src/
 ├ event.rs       input thread + .git watcher
 ├ command.rs     Command enum + name/description registry
 ├ keymap.rs      key-sequence trie, key-notation parser, layering
-├ theme.rs       Theme (named color roles). Every UI color goes through here
+├ theme/         Theme (named color roles). Every UI color goes through here
+│  ├ mod.rs      Theme struct + [colors] parsing + built-in preset registry
+│  └ tokyo_night.rs  one file per built-in preset (`build() -> Theme`)
 ├ config.rs      ~/.config/rugit/config.toml loading and merging
 ├ git/           ← TUI-independent. Pure parsers + shell-out
 │  ├ client.rs   GitClient (spawn, forced env, read_snapshot)
@@ -295,6 +297,12 @@ that rendering code never hardcodes a color means the `[colors]` section can
 restyle the whole application. Parsing is delegated to ratatui's
 `Color::FromStr` (names, hex, 256-color indexes). Invalid values and unknown
 role names become startup warnings.
+
+**Built-in presets** ship a full palette as a named `Theme` constructor, one
+per file under `src/theme/` (each exposes `build() -> Theme`, registered in
+`PRESETS`). `theme = "tokyo-night"` selects the base theme; any `[colors]`
+entries then layer on top of it, so a preset can be spot-tweaked without
+forking it.
 
 ## 6. Transients (popup menus)
 

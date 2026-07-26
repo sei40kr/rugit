@@ -143,6 +143,57 @@ fn conflicted_rebase_is_reported_as_rebasing() {
     assert_eq!(snap.state, None);
 }
 
+/// The status buffer's rebase progress (Magit's rebase-sequence section):
+/// a conflicted stop shows the pending picks, the stopped commit, and the
+/// base, newest first.
+#[test]
+fn rebase_progress_lists_pending_stop_and_onto() {
+    use rugit::git::types::SeqKind;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let git = init_repo(tmp.path());
+    fs::write(tmp.path().join("a.txt"), "base\n").unwrap();
+    sh(tmp.path(), &["add", "a.txt"]);
+    sh(tmp.path(), &["commit", "-q", "-m", "base"]);
+
+    // Topic: a conflicting commit, then a clean one that stays pending.
+    sh(tmp.path(), &["checkout", "-q", "-b", "topic"]);
+    fs::write(tmp.path().join("a.txt"), "topic\n").unwrap();
+    sh(tmp.path(), &["commit", "-q", "-am", "conflicting change"]);
+    fs::write(tmp.path().join("b.txt"), "extra\n").unwrap();
+    sh(tmp.path(), &["add", "b.txt"]);
+    sh(tmp.path(), &["commit", "-q", "-m", "clean change"]);
+    sh(tmp.path(), &["checkout", "-q", "main"]);
+    fs::write(tmp.path().join("a.txt"), "main\n").unwrap();
+    sh(tmp.path(), &["commit", "-q", "-am", "main change"]);
+    sh(tmp.path(), &["checkout", "-q", "topic"]);
+
+    let out = git.run(&["rebase", "main"]).unwrap();
+    assert!(!out.ok(), "rebase unexpectedly succeeded");
+
+    let snap = git.read_snapshot().unwrap();
+    let r = snap.rebase.as_ref().expect("rebase progress");
+    assert_eq!(r.head_name, "topic");
+    assert_eq!(r.onto_name, "main");
+    let rows: Vec<(SeqKind, &str, &str)> = r
+        .steps
+        .iter()
+        .map(|s| (s.kind, s.word.as_str(), s.subject.as_str()))
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            (SeqKind::Pending, "pick", "clean change"),
+            (SeqKind::Stop, "stop", "conflicting change"),
+            (SeqKind::Onto, "onto", "main change"),
+        ]
+    );
+
+    sh(tmp.path(), &["rebase", "--abort"]);
+    let snap = git.read_snapshot().unwrap();
+    assert!(snap.rebase.is_none());
+}
+
 /// The pipeline behind the in-app todo editor's confirm: seed picks from
 /// `git log --reverse`, autosquash, serialize, and let git's sequencer run
 /// the plan through `GIT_SEQUENCE_EDITOR` (a `cp` of the prepared file).

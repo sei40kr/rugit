@@ -39,6 +39,7 @@ pub enum SectionValue {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Group {
+    Rebase,
     Untracked,
     Unmerged,
     Unstaged,

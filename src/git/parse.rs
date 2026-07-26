@@ -1,7 +1,10 @@
 //! Pure parsers for git plumbing/porcelain output. No I/O here — everything is
 //! unit-testable against fixture strings.
 
-use super::types::{BranchInfo, FileDiff, Hunk, LogEntry, RefEntry, RefKind, StashInfo};
+use super::todo::TodoEntry;
+use super::types::{
+    BranchInfo, FileDiff, Hunk, LogEntry, RefEntry, RefKind, SeqKind, SeqStep, StashInfo,
+};
 
 /// Result of parsing `git status --porcelain=v2 --branch -z`.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -256,6 +259,91 @@ pub fn parse_stash_list(text: &str) -> Vec<StashInfo> {
         .collect()
 }
 
+/// Parse `git log --format=%h%x1f%s` into `(hash, subject)` pairs.
+pub fn parse_hash_subject(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|l| {
+            let (h, s) = l.split_once('\x1f')?;
+            Some((h.to_string(), s.to_string()))
+        })
+        .collect()
+}
+
+/// Parse a `rebase-apply/NNNN` patch file (git mailbox format) into the
+/// commit it was formatted from: the hash on the leading `From <sha> ...`
+/// line and the `Subject:` with its `[PATCH n/m]` marker stripped.
+pub fn parse_mail_patch(text: &str) -> Option<(String, String)> {
+    let first = text.lines().next()?;
+    let hash = first.strip_prefix("From ")?.split(' ').next()?;
+    if hash.is_empty() {
+        return None;
+    }
+    let subject = text
+        .lines()
+        .find_map(|l| l.strip_prefix("Subject: "))
+        .map(|s| match s.strip_prefix('[') {
+            Some(rest) => rest.split_once("] ").map(|(_, s)| s).unwrap_or(s),
+            None => s,
+        })
+        .unwrap_or_default();
+    Some((hash.to_string(), subject.to_string()))
+}
+
+/// Assemble the rebase progress rows (Magit's rebase-sequence section)
+/// from the sequencer's state: the remaining todo (oldest first, as in the
+/// file), the commit the rebase stopped at, the commits already applied
+/// (`onto..HEAD`, newest first), and the new base as `(hash, subject)`.
+/// Rows come out newest-first so the section reads top-to-bottom like a
+/// log: pending todo lines, the stop, done commits, then the base.
+pub fn assemble_rebase_steps(
+    todo: &[TodoEntry],
+    stop: Option<(&str, &str)>,
+    done: &[(String, String)],
+    onto: (&str, &str),
+) -> Vec<SeqStep> {
+    // Abbreviated and full ids appear mixed, so commits match by prefix.
+    let same = |a: &str, b: &str| !a.is_empty() && !b.is_empty() && (a.starts_with(b) || b.starts_with(a));
+    let mut steps: Vec<SeqStep> = todo
+        .iter()
+        .rev()
+        .map(|e| SeqStep {
+            kind: SeqKind::Pending,
+            word: e.action.word().to_string(),
+            hash: e.hash.clone(),
+            subject: e.subject.clone(),
+        })
+        .collect();
+    // A stop that was not applied (a conflict) gets its own row above the
+    // done commits; one that was applied and then stopped at (`edit`) is
+    // instead marked in place among them.
+    if let Some((hash, subject)) = stop {
+        if !done.iter().any(|(dh, _)| same(dh, hash)) {
+            steps.push(SeqStep {
+                kind: SeqKind::Stop,
+                word: "stop".into(),
+                hash: hash.to_string(),
+                subject: subject.to_string(),
+            });
+        }
+    }
+    for (hash, subject) in done {
+        let stopped_here = stop.is_some_and(|(sh, _)| same(hash, sh));
+        steps.push(SeqStep {
+            kind: if stopped_here { SeqKind::Stop } else { SeqKind::Done },
+            word: if stopped_here { "stop" } else { "done" }.into(),
+            hash: hash.clone(),
+            subject: subject.clone(),
+        });
+    }
+    steps.push(SeqStep {
+        kind: SeqKind::Onto,
+        word: "onto".into(),
+        hash: onto.0.to_string(),
+        subject: onto.1.to_string(),
+    });
+    steps
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -387,5 +475,88 @@ Binary files a/img.png and b/img.png differ
         assert_eq!(refs[2].kind, RefKind::Tag);
         assert_eq!(refs[2].name, "v1.0");
         assert_eq!(refs[2].subject, "release");
+    }
+
+    use crate::git::todo::TodoAction;
+
+    fn todo(hash: &str, subject: &str) -> TodoEntry {
+        TodoEntry {
+            action: TodoAction::Pick,
+            hash: hash.into(),
+            subject: subject.into(),
+        }
+    }
+
+    fn pair(h: &str, s: &str) -> (String, String) {
+        (h.into(), s.into())
+    }
+
+    #[test]
+    fn rebase_steps_read_like_a_log_with_a_conflict_stop() {
+        // Two commits still pending, one stopped on a conflict (so it is
+        // not in onto..HEAD), one already applied.
+        let steps = assemble_rebase_steps(
+            &[todo("aaa", "first pending"), todo("bbb", "second pending")],
+            Some(("ccc", "stopped here")),
+            &[pair("ddd", "applied")],
+            ("eee", "the base"),
+        );
+        let rows: Vec<(SeqKind, &str, &str)> = steps
+            .iter()
+            .map(|s| (s.kind, s.word.as_str(), s.hash.as_str()))
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                // Pending reversed: the todo file is oldest-first, the
+                // section newest-first.
+                (SeqKind::Pending, "pick", "bbb"),
+                (SeqKind::Pending, "pick", "aaa"),
+                (SeqKind::Stop, "stop", "ccc"),
+                (SeqKind::Done, "done", "ddd"),
+                (SeqKind::Onto, "onto", "eee"),
+            ]
+        );
+    }
+
+    #[test]
+    fn rebase_steps_mark_an_applied_stop_in_place() {
+        // `edit` applies the commit and then stops: the stop is in
+        // onto..HEAD (here under its full id) and gets no extra row.
+        let steps = assemble_rebase_steps(
+            &[],
+            Some(("ccc", "edited")),
+            &[pair("cccdef0", "edited"), pair("ddd", "applied")],
+            ("eee", "the base"),
+        );
+        let rows: Vec<(SeqKind, &str)> = steps.iter().map(|s| (s.kind, s.hash.as_str())).collect();
+        assert_eq!(
+            rows,
+            vec![
+                (SeqKind::Stop, "cccdef0"),
+                (SeqKind::Done, "ddd"),
+                (SeqKind::Onto, "eee"),
+            ]
+        );
+    }
+
+    #[test]
+    fn hash_subject_lines() {
+        assert_eq!(
+            parse_hash_subject("abc\x1fone\ndef\x1ftwo\n"),
+            vec![pair("abc", "one"), pair("def", "two")]
+        );
+    }
+
+    #[test]
+    fn mail_patch_header() {
+        let text = "From 1234567890abcdef Mon Sep 17 00:00:00 2001\n\
+                    From: Ada <ada@example.com>\n\
+                    Subject: [PATCH 2/3] fix: the thing\n\n---\n";
+        assert_eq!(
+            parse_mail_patch(text),
+            Some(("1234567890abcdef".into(), "fix: the thing".into()))
+        );
+        assert_eq!(parse_mail_patch("not a patch"), None);
     }
 }

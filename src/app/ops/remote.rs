@@ -257,7 +257,7 @@ impl App {
 
     /// The remote pushed to by default (the "push-remote"):
     /// `branch.<name>.pushRemote`, falling back to `remote.pushDefault`.
-    fn push_remote(&self, branch: &str) -> Option<String> {
+    pub(super) fn push_remote(&self, branch: &str) -> Option<String> {
         self.probe(&["config", "--get", &format!("branch.{branch}.pushRemote")])
             .or_else(|| self.probe(&["config", "--get", "remote.pushDefault"]))
     }

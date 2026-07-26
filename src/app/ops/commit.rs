@@ -7,6 +7,23 @@ use crate::app::{svec, App, EditorRequest};
 use crate::git::client::{display_cmd, ProcessEntry};
 use crate::ui::transient::TransientAction;
 
+/// Which marker commit `git commit` creates: `--fixup` or `--squash`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Marker {
+    Fixup,
+    Squash,
+}
+
+impl Marker {
+    /// The `--fixup`/`--squash` option name, also used in descriptions.
+    fn as_str(self) -> &'static str {
+        match self {
+            Marker::Fixup => "fixup",
+            Marker::Squash => "squash",
+        }
+    }
+}
+
 impl App {
     pub(super) fn commit_action(&mut self, action: TransientAction, mut args: Vec<String>) {
         match action {
@@ -25,18 +42,18 @@ impl App {
                 a.append(&mut args);
                 self.run_git_bg("extend commit".into(), a, None);
             }
-            TransientAction::CommitFixup => self.commit_squash("fixup", false, args),
-            TransientAction::CommitInstantFixup => self.commit_squash("fixup", true, args),
-            TransientAction::CommitSquash => self.commit_squash("squash", false, args),
-            TransientAction::CommitInstantSquash => self.commit_squash("squash", true, args),
+            TransientAction::CommitFixup => self.marker_commit(Marker::Fixup, false, args),
+            TransientAction::CommitInstantFixup => self.marker_commit(Marker::Fixup, true, args),
+            TransientAction::CommitSquash => self.marker_commit(Marker::Squash, false, args),
+            TransientAction::CommitInstantSquash => self.marker_commit(Marker::Squash, true, args),
             _ => unreachable!("not a commit action"),
         }
     }
 
-    /// `--fixup`/`--squash` commits and their instant variants: pick the
-    /// target commit, create the marker commit, and for the instant variants
+    /// Fixup/squash commits and their instant variants: pick the target
+    /// commit, create the marker commit, and for the instant variants
     /// immediately rebase it into the target.
-    fn commit_squash(&mut self, kind: &'static str, instant: bool, args: Vec<String>) {
+    fn marker_commit(&mut self, marker: Marker, instant: bool, args: Vec<String>) {
         // Refuse before the picker: with nothing to commit, the marker
         // commit (and half of an instant rebase) would only fail later.
         let staged = self.snapshot.as_ref().is_some_and(|s| !s.staged.is_empty());
@@ -44,26 +61,26 @@ impl App {
             self.message = Some("nothing staged".into());
             return;
         }
-        let prompt = match (kind, instant) {
-            ("fixup", false) => "Fixup commit",
-            ("fixup", true) => "Instant fixup commit",
-            ("squash", false) => "Squash commit",
-            _ => "Instant squash commit",
+        let prompt = match (marker, instant) {
+            (Marker::Fixup, false) => "Fixup commit",
+            (Marker::Fixup, true) => "Instant fixup commit",
+            (Marker::Squash, false) => "Squash commit",
+            (Marker::Squash, true) => "Instant squash commit",
         };
         let revs = self.list_revs_at_point();
         self.open_picker(prompt, revs, move |app, rev| {
             let mut commit = svec(&["commit"]);
-            commit.push(format!("--{kind}={rev}"));
+            commit.push(format!("--{}={rev}", marker.as_str()));
             // A plain `--squash` stops in $EDITOR for the extra message;
             // like Magit, both squash variants commit immediately.
-            if kind == "squash" {
+            if marker == Marker::Squash {
                 commit.push("--no-edit".into());
             }
             commit.extend(args);
             if instant {
-                app.instant_squash(kind, commit, rev);
+                app.instant_rebase(marker, commit, rev);
             } else {
-                app.run_git_bg(format!("{kind} onto {rev}"), commit, None);
+                app.run_git_bg(format!("{} onto {rev}", marker.as_str()), commit, None);
             }
         });
     }
@@ -71,14 +88,14 @@ impl App {
     /// The instant half: create the marker commit, then fold it into `rev`
     /// with an autosquash rebase whose todo is accepted as generated
     /// (`sequence.editor=true`), so it never stops to be edited.
-    fn instant_squash(&mut self, kind: &'static str, commit: Vec<String>, rev: String) {
+    fn instant_rebase(&mut self, marker: Marker, commit: Vec<String>, rev: String) {
         // A root commit has no parent to rebase onto.
         let onto = match self.probe(&["rev-parse", "--verify", &format!("{rev}^")]) {
             Some(_) => format!("{rev}^"),
             None => "--root".into(),
         };
-        let desc = format!("instant {kind} onto {rev}");
-        if kind == "fixup" {
+        let desc = format!("instant {} onto {rev}", marker.as_str());
+        if marker == Marker::Fixup {
             // A fixup never stops for a message either, so commit and
             // rebase both run in the background.
             let mut rebase = svec(&[

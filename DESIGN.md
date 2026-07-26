@@ -324,7 +324,9 @@ enum Item {
   route to the editor handoff; push/pull/fetch run in the background; log
   actions append their rev selector and open a log buffer.
 
-Current definitions: Commit (`-a/-e/-n/-s`; commit/amend/extend), Branch
+Current definitions: Commit (`-a/-e/-n/-s`; commit/amend/extend, plus
+fixup/squash and their instant variants that immediately fold the marker
+commit in with an autosquash rebase), Branch
 (checkout / create+checkout / create), Push (`-f/-F/-n`; upstream /
 set-upstream), Pull (`-r/-a`), Fetch (`-p`; upstream/all), Log
 (`-n`/`-A`/`-F` values, `-m/-r/-f` switches; current / other / all

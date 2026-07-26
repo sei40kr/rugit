@@ -341,7 +341,7 @@ impl App {
         }
     }
 
-    fn push_process_entry(&mut self, entry: ProcessEntry) {
+    pub(super) fn push_process_entry(&mut self, entry: ProcessEntry) {
         self.process_log.push(entry);
         if self.process_log.len() > PROCESS_LOG_MAX {
             let excess = self.process_log.len() - PROCESS_LOG_MAX;

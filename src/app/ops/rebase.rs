@@ -74,8 +74,15 @@ impl App {
             }
             TransientAction::RebaseInteractive => {
                 let revs = self.list_revs_at_point();
-                self.open_picker("Interactive rebase onto", revs, move |app, rev| {
-                    app.open_todo_editor(rev, args)
+                // Magit's r i rebases the chosen commit *itself* along with
+                // everything above it, so the base handed to git is its
+                // parent — `--root` when it has none.
+                self.open_picker("Rebase from", revs, move |app, rev| {
+                    let base = match app.probe(&["rev-parse", "--verify", &format!("{rev}^")]) {
+                        Some(_) => format!("{rev}^"),
+                        None => "--root".into(),
+                    };
+                    app.open_todo_editor(base, args)
                 });
             }
             // Continuing commits the resolved conflict, which can open
@@ -110,12 +117,17 @@ impl App {
 
     /// Start an interactive rebase: list `base..HEAD`, seed the plan with
     /// picks (applying `--autosquash` ourselves, since we, not git, write the
-    /// todo), and open the editor pane.
+    /// todo), and open the editor pane. A `base` of `--root` (from rebasing
+    /// a parentless commit) spans the whole history instead.
     fn open_todo_editor(&mut self, base: String, mut flags: Vec<String>) {
         // `--interactive` is what this editor *is*; confirm adds it back.
         flags.retain(|f| f != "--interactive");
         // Listing the span is a fast local read, like `list_branches`.
-        let range = format!("{base}..HEAD");
+        let range = if base == "--root" {
+            "HEAD".to_string()
+        } else {
+            format!("{base}..HEAD")
+        };
         let out = match self
             .git
             .run(&["log", "--reverse", "--format=%h\u{1f}%s", &range])
@@ -153,8 +165,13 @@ impl App {
             flags.remove(i);
             entries = todo::autosquash(entries);
         }
+        let title = if base == "--root" {
+            "Interactive rebase from the root".to_string()
+        } else {
+            format!("Interactive rebase onto {base}")
+        };
         self.push_todo_pane(
-            format!("Interactive rebase onto {base}"),
+            title,
             RebaseTodoState {
                 entries,
                 flags,
@@ -301,10 +318,16 @@ impl App {
         }
         let (desc, args) = match &state.base {
             Some(base) => {
+                // `--root` rides along as a flag in the base's position.
                 let mut args = svec(&["rebase", "--interactive"]);
                 args.extend(state.flags.clone());
                 args.push(base.clone());
-                (format!("interactive rebase onto {base}"), args)
+                let desc = if base == "--root" {
+                    "interactive rebase from the root".to_string()
+                } else {
+                    format!("interactive rebase onto {base}")
+                };
+                (desc, args)
             }
             None => (
                 "rebase edit-todo".to_string(),

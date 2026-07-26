@@ -138,15 +138,26 @@ impl Pane {
         self.cursor = self.flat.len().saturating_sub(1);
     }
 
-    /// Jump to the next visible section heading.
+    /// Whether the flat line at `i` is a foldable section heading — leaf rows
+    /// (commits, stashes, untracked files, conflicts) are headings too, but
+    /// section jumps skip them and stop only on collapsible sections.
+    fn is_foldable_heading(&self, i: usize) -> bool {
+        let f = &self.flat[i];
+        f.is_heading && self.root.at_path(&f.path).is_some_and(|s| s.is_foldable())
+    }
+
+    /// Jump to the next visible foldable section heading.
     pub fn next_section(&mut self) {
-        if let Some(i) = (self.cursor + 1..self.flat.len()).find(|&i| self.flat[i].is_heading) {
+        if let Some(i) = (self.cursor + 1..self.flat.len()).find(|&i| self.is_foldable_heading(i)) {
             self.cursor = i;
         }
     }
 
     pub fn prev_section(&mut self) {
-        if let Some(i) = (0..self.cursor).rev().find(|&i| self.flat[i].is_heading) {
+        if let Some(i) = (0..self.cursor)
+            .rev()
+            .find(|&i| self.is_foldable_heading(i))
+        {
             self.cursor = i;
         }
     }
@@ -664,9 +675,11 @@ mod tests {
         let mut pane = Pane::new(
             PaneKind::Status,
             "t".into(),
-            root_with(&[("A", 2), ("B", 0)]),
+            root_with(&[("A", 2), ("Leaf", 0), ("B", 2)]),
         );
-        // flat: A A.0 A.1 <sp> B
+        // flat: A A.0 A.1 <sp> Leaf <sp> B B.0 B.1
+        // "Leaf" has no body/children, so it is not foldable and section jumps
+        // skip it (matching how commit/stash/untracked leaf rows are skipped).
         pane.next_section();
         assert_eq!(pane.current().unwrap().line.to_string(), "B");
         pane.prev_section();

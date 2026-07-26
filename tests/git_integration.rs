@@ -205,6 +205,68 @@ fn prepared_todo_drives_interactive_rebase_via_sequence_editor() {
     );
 }
 
+/// Rebasing from a parentless commit (`r i` on the root commit) hands git
+/// `--root` instead of a base revision: the plan spans the whole history,
+/// so even the first commit can be melded into.
+#[test]
+fn prepared_todo_rebases_the_whole_history_via_root() {
+    let tmp = tempfile::tempdir().unwrap();
+    let git = init_repo(tmp.path());
+    for (file, content, msg) in [
+        ("a.txt", "one\n", "add a"),
+        ("a.txt", "one fixed\n", "fixup! add a"),
+        ("b.txt", "two\n", "add b"),
+    ] {
+        fs::write(tmp.path().join(file), content).unwrap();
+        sh(tmp.path(), &["add", "."]);
+        sh(tmp.path(), &["commit", "-q", "-m", msg]);
+    }
+
+    // Seed the plan the way `open_todo_editor` does for `--root`: the
+    // range degenerates to all of HEAD.
+    let log = git
+        .run(&["log", "--reverse", "--format=%h\u{1f}%s", "HEAD"])
+        .unwrap();
+    let entries: Vec<TodoEntry> = log
+        .stdout
+        .lines()
+        .map(|l| {
+            let (hash, subject) = l.split_once('\u{1f}').unwrap();
+            TodoEntry {
+                action: TodoAction::Pick,
+                hash: hash.into(),
+                subject: subject.into(),
+            }
+        })
+        .collect();
+    let plan = todo::serialize_todo(&todo::autosquash(entries));
+    let plan_path = tmp.path().join("plan");
+    fs::write(&plan_path, plan).unwrap();
+
+    let status = Command::new("git")
+        .args(["rebase", "--interactive", "--root"])
+        .env(
+            "GIT_SEQUENCE_EDITOR",
+            format!("cp '{}'", plan_path.display()),
+        )
+        .env("GIT_EDITOR", "true")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .current_dir(tmp.path())
+        .status()
+        .expect("spawn git rebase");
+    assert!(status.success(), "interactive rebase --root failed");
+
+    // The fixup melted into the root commit itself.
+    let snap = git.read_snapshot().unwrap();
+    assert_eq!(snap.state, None);
+    let subjects: Vec<&str> = snap.recent.iter().map(|c| c.subject.as_str()).collect();
+    assert_eq!(subjects, vec!["add b", "add a"]);
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("a.txt")).unwrap(),
+        "one fixed\n"
+    );
+}
+
 /// The command sequence behind instant fixup (commit menu `F`): a `--fixup`
 /// commit, then a headless `rebase --interactive --autosquash` whose todo is
 /// accepted as generated via `sequence.editor=true`. Must never stop for an

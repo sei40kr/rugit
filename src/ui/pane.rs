@@ -10,8 +10,9 @@ use crate::keymap::PaneKind;
 use crate::ui::section::{flatten, FlatLine, Section, SectionId, SectionValue};
 
 /// Editing state of a rebase-todo buffer: the entries plus the launch
-/// context. `base` is the revision handed to `git rebase -i`; `None` means
-/// the buffer edits the todo of an already-running rebase (`--edit-todo`).
+/// context. `base` is the revision handed to `git rebase -i` (or the
+/// literal `--root` for a whole-history rebase); `None` means the buffer
+/// edits the todo of an already-running rebase (`--edit-todo`).
 #[derive(Debug, Clone)]
 pub struct RebaseTodoState {
     pub entries: Vec<TodoEntry>,

@@ -205,6 +205,30 @@ fn prepared_todo_drives_interactive_rebase_via_sequence_editor() {
     );
 }
 
+/// The config read behind the todo editor's automatic autosquash: with the
+/// todo generated (and overwritten) by the app, `rebase.autoSquash` must be
+/// read explicitly, normalized by `--type=bool` from any spelling git
+/// accepts, and absent when unset.
+#[test]
+fn rebase_autosquash_config_reads_as_normalized_bool() {
+    let tmp = tempfile::tempdir().unwrap();
+    let git = init_repo(tmp.path());
+
+    let read = &["config", "--type=bool", "--get", "rebase.autoSquash"];
+    let out = git.run(read).unwrap();
+    assert!(!out.ok(), "unset config unexpectedly present");
+
+    sh(tmp.path(), &["config", "rebase.autoSquash", "yes"]);
+    let out = git.run(read).unwrap();
+    assert!(out.ok(), "config read failed: {}", out.stderr);
+    assert_eq!(out.stdout.trim(), "true");
+
+    sh(tmp.path(), &["config", "rebase.autoSquash", "0"]);
+    let out = git.run(read).unwrap();
+    assert!(out.ok(), "config read failed: {}", out.stderr);
+    assert_eq!(out.stdout.trim(), "false");
+}
+
 /// The command sequence behind instant fixup (commit menu `F`): a `--fixup`
 /// commit, then a headless `rebase --interactive --autosquash` whose todo is
 /// accepted as generated via `sequence.editor=true`. Must never stop for an

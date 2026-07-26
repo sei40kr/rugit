@@ -302,7 +302,8 @@ pub fn assemble_rebase_steps(
     onto: (&str, &str),
 ) -> Vec<SeqStep> {
     // Abbreviated and full ids appear mixed, so commits match by prefix.
-    let same = |a: &str, b: &str| !a.is_empty() && !b.is_empty() && (a.starts_with(b) || b.starts_with(a));
+    let same =
+        |a: &str, b: &str| !a.is_empty() && !b.is_empty() && (a.starts_with(b) || b.starts_with(a));
     let mut steps: Vec<SeqStep> = todo
         .iter()
         .rev()
@@ -329,7 +330,11 @@ pub fn assemble_rebase_steps(
     for (hash, subject) in done {
         let stopped_here = stop.is_some_and(|(sh, _)| same(hash, sh));
         steps.push(SeqStep {
-            kind: if stopped_here { SeqKind::Stop } else { SeqKind::Done },
+            kind: if stopped_here {
+                SeqKind::Stop
+            } else {
+                SeqKind::Done
+            },
             word: if stopped_here { "stop" } else { "done" }.into(),
             hash: hash.clone(),
             subject: subject.clone(),

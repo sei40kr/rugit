@@ -220,9 +220,7 @@ impl GitClient {
             "--refs=refs/heads/*",
             &onto,
         ]) {
-            Ok(out) if out.ok() && !out.stdout.trim().is_empty() => {
-                out.stdout.trim().to_string()
-            }
+            Ok(out) if out.ok() && !out.stdout.trim().is_empty() => out.stdout.trim().to_string(),
             _ => onto_commit.0.clone(),
         };
 

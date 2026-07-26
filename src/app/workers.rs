@@ -31,9 +31,21 @@ const LOG_LIMIT: &str = "256";
 const PROCESS_LOG_MAX: usize = 200;
 
 impl App {
+    /// Bookkeeping for a mutation about to start: while `mutations_inflight`
+    /// is non-zero, watcher events are dropped and arriving snapshots
+    /// discarded, so the UI never renders the mutation's intermediate state.
+    /// Bumping `refresh_gen` invalidates a snapshot read already in flight —
+    /// it scans the worktree concurrently with the mutation and can capture
+    /// a half-applied state even though it started earlier.
+    fn begin_mutation(&mut self, desc: &str) {
+        self.busy = Some(desc.to_string());
+        self.mutations_inflight += 1;
+        self.refresh_gen += 1;
+    }
+
     /// Run a git mutation on a worker thread; completion triggers a refresh.
     pub(super) fn run_git_bg(&mut self, desc: String, args: Vec<String>, stdin: Option<String>) {
-        self.busy = Some(desc.clone());
+        self.begin_mutation(&desc);
         let git = self.git.clone();
         let tx = self.tx.clone();
         thread::spawn(move || {
@@ -64,7 +76,7 @@ impl App {
     /// commands joined with `&&`) — for compound operations like absorb
     /// (merge, then delete the branch).
     pub(super) fn run_git_seq_bg(&mut self, desc: String, cmds: Vec<Vec<String>>) {
-        self.busy = Some(desc.clone());
+        self.begin_mutation(&desc);
         let git = self.git.clone();
         let tx = self.tx.clone();
         thread::spawn(move || {
@@ -223,9 +235,21 @@ impl App {
         });
     }
 
+    /// The fs watcher saw `.git` change. While one of our own mutations is
+    /// in flight the event is dropped — it reports the mutation's own
+    /// intermediate state (mid-rebase, half-applied patches), which the UI
+    /// must not show. Nothing is lost: `GitDone` always refreshes.
+    pub(super) fn on_repo_changed(&mut self) {
+        if self.mutations_inflight > 0 {
+            return;
+        }
+        self.refresh();
+    }
+
     /// A background git mutation finished: record it and refresh.
     pub(super) fn on_git_done(&mut self, desc: String, entry: ProcessEntry) {
         self.busy = None;
+        self.mutations_inflight = self.mutations_inflight.saturating_sub(1);
         if entry.status != 0 {
             let first = entry.output.lines().next().unwrap_or("").to_string();
             self.message = Some(format!("{desc} failed: {first}"));
@@ -274,9 +298,13 @@ impl App {
 
     pub(super) fn on_snapshot(&mut self, gen: u64, result: Result<StatusSnapshot, String>) {
         self.refresh_inflight = false;
-        // The gen guard stays as a safety net, though single-flight means a
-        // stale snapshot can no longer arrive.
-        if gen == self.refresh_gen {
+        // A snapshot read that overlaps one of our own mutations may capture
+        // its intermediate state, so it must not be rendered. Both guards
+        // serve that: `begin_mutation` bumps the gen to stale out a read
+        // already in flight, and the counter drops reads that started while
+        // the mutation ran. Either way the mutation's `GitDone` refresh
+        // delivers the settled snapshot.
+        if self.mutations_inflight == 0 && gen == self.refresh_gen {
             match result {
                 Ok(snapshot) => {
                     self.clear_refreshing();

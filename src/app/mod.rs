@@ -161,6 +161,11 @@ pub struct App {
     /// than a scan completes, and concurrent scans compound the slowdown.
     refresh_inflight: bool,
     refresh_dirty: bool,
+    /// Number of our own git mutations currently running on worker threads.
+    /// While non-zero, watcher-driven refreshes are suppressed and in-flight
+    /// snapshots dropped, so the UI never shows a mutation's intermediate
+    /// state. Nothing is lost: `GitDone` always triggers a refresh.
+    mutations_inflight: usize,
 }
 
 impl App {
@@ -204,6 +209,7 @@ impl App {
             refresh_gen: 0,
             refresh_inflight: false,
             refresh_dirty: false,
+            mutations_inflight: 0,
         }
     }
 
@@ -246,7 +252,7 @@ impl App {
                 replace,
             } => self.on_log_ready(title, args, entries, replace),
             AppEvent::RefsReady { entries } => self.on_refs_ready(entries),
-            AppEvent::RepoChanged => self.refresh(),
+            AppEvent::RepoChanged => self.on_repo_changed(),
         }
     }
 

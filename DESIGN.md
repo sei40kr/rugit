@@ -91,6 +91,13 @@ enum AppEvent {
   net.
 - **Mutation completed → auto refresh**: receiving `GitDone` always
   re-reads the snapshot.
+- **Mutation in flight → watcher muted**: while one of rugit's own
+  mutations runs on a worker thread, `RepoChanged` events are dropped and
+  arriving snapshots discarded (starting a mutation also bumps the gen to
+  stale out a read already in flight) — all of them can carry the
+  mutation's intermediate state (mid-rebase, half-applied patches), which
+  must never be rendered. Nothing is lost because of the bullet above:
+  `GitDone` re-reads unconditionally.
 - **$EDITOR handoff**: `git commit` needs the terminal. `update()` only
   queues an `EditorRequest`; the main loop — the only place that controls
   raw mode — suspends the TUI, runs `git commit` with inherited stdio, and

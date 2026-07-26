@@ -248,7 +248,8 @@ impl App {
     pub(super) fn invoke_transient(&mut self, action: TransientAction, args: Vec<String>) {
         use TransientAction::*;
         match action {
-            Commit | CommitAmend | CommitExtend => self.commit_action(action, args),
+            Commit | CommitAmend | CommitExtend | CommitFixup | CommitInstantFixup
+            | CommitSquash | CommitInstantSquash => self.commit_action(action, args),
             PushToPushRemote | PushToUpstream | PushElsewhere | PushOther | PushRefspecs
             | PushMatching | PushTag | PushTags | PullFromPushRemote | PullFromUpstream
             | PullElsewhere | FetchFromPushRemote | FetchFromUpstream | FetchElsewhere

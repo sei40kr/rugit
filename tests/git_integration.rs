@@ -205,6 +205,56 @@ fn prepared_todo_drives_interactive_rebase_via_sequence_editor() {
     );
 }
 
+/// The command sequence behind instant fixup (commit menu `F`): a `--fixup`
+/// commit, then a headless `rebase --interactive --autosquash` whose todo is
+/// accepted as generated via `sequence.editor=true`. Must never stop for an
+/// editor, since the app runs it in the background.
+#[test]
+fn instant_fixup_folds_staged_changes_into_target() {
+    let tmp = tempfile::tempdir().unwrap();
+    let git = init_repo(tmp.path());
+    for (file, content, msg) in [
+        ("base.txt", "base\n", "base"),
+        ("a.txt", "one\n", "add a"),
+        ("b.txt", "two\n", "add b"),
+    ] {
+        fs::write(tmp.path().join(file), content).unwrap();
+        sh(tmp.path(), &["add", "."]);
+        sh(tmp.path(), &["commit", "-q", "-m", msg]);
+    }
+
+    // Stage a fix for "add a", two commits back.
+    fs::write(tmp.path().join("a.txt"), "one fixed\n").unwrap();
+    sh(tmp.path(), &["add", "a.txt"]);
+    let target = git.run(&["rev-parse", "HEAD~1"]).unwrap();
+    let target = target.stdout.trim();
+
+    let out = git.run(&["commit", &format!("--fixup={target}")]).unwrap();
+    assert!(out.ok(), "fixup commit failed: {}", out.stderr);
+    let out = git
+        .run(&[
+            "-c",
+            "sequence.editor=true",
+            "rebase",
+            "--interactive",
+            "--autosquash",
+            "--autostash",
+            &format!("{target}^"),
+        ])
+        .unwrap();
+    assert!(out.ok(), "instant rebase failed: {}", out.stderr);
+
+    // The fixup melted into "add a": still three commits, the fix kept.
+    let snap = git.read_snapshot().unwrap();
+    assert_eq!(snap.state, None);
+    let subjects: Vec<&str> = snap.recent.iter().map(|c| c.subject.as_str()).collect();
+    assert_eq!(subjects, vec!["add b", "add a", "base"]);
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("a.txt")).unwrap(),
+        "one fixed\n"
+    );
+}
+
 #[test]
 fn stage_single_line_from_hunk() {
     let tmp = tempfile::tempdir().unwrap();

@@ -18,6 +18,18 @@ pub enum TransientAction {
     Commit,
     CommitAmend,
     CommitExtend,
+    /// Opens a picker over commits, then creates a `fixup!` commit for the
+    /// chosen one.
+    CommitFixup,
+    /// Like `CommitFixup`, but immediately folds the fixup into its target
+    /// with an autosquash rebase (magit-commit-instant-fixup).
+    CommitInstantFixup,
+    /// Opens a picker over commits, then creates a `squash!` commit for the
+    /// chosen one.
+    CommitSquash,
+    /// Like `CommitSquash`, but immediately folds the squash into its target
+    /// with an autosquash rebase (magit-commit-instant-squash).
+    CommitInstantSquash,
     /// Push the current branch to its push-remote.
     PushToPushRemote,
     /// Push the current branch to its upstream.
@@ -329,6 +341,26 @@ pub static COMMIT: TransientDef = TransientDef {
                     key: "e",
                     desc: "Extend (amend, keep message)",
                     action: TransientAction::CommitExtend,
+                },
+                Item::Action {
+                    key: "f",
+                    desc: "Fixup",
+                    action: TransientAction::CommitFixup,
+                },
+                Item::Action {
+                    key: "F",
+                    desc: "Instant fixup",
+                    action: TransientAction::CommitInstantFixup,
+                },
+                Item::Action {
+                    key: "s",
+                    desc: "Squash",
+                    action: TransientAction::CommitSquash,
+                },
+                Item::Action {
+                    key: "S",
+                    desc: "Instant squash",
+                    action: TransientAction::CommitInstantSquash,
                 },
             ],
         },

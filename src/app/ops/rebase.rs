@@ -75,6 +75,12 @@ impl App {
             TransientAction::RebaseInteractive => {
                 let revs = self.list_revs_at_point();
                 self.open_picker("Interactive rebase onto", revs, move |app, rev| {
+                    // magit-rebase-interactive passes --autosquash
+                    // unconditionally, on top of the toggled switches.
+                    let mut args = args;
+                    if !args.iter().any(|f| f == "--autosquash") {
+                        args.push("--autosquash".into());
+                    }
                     app.open_todo_editor(rev, args)
                 });
             }
@@ -109,8 +115,9 @@ impl App {
     // ---- todo editor -------------------------------------------------------
 
     /// Start an interactive rebase: list `base..HEAD`, seed the plan with
-    /// picks (applying `--autosquash` ourselves, since we, not git, write the
-    /// todo), and open the editor pane.
+    /// picks (applying `--autosquash` — flag or `rebase.autoSquash` config —
+    /// ourselves, since we, not git, write the todo), and open the editor
+    /// pane.
     fn open_todo_editor(&mut self, base: String, mut flags: Vec<String>) {
         // `--interactive` is what this editor *is*; confirm adds it back.
         flags.retain(|f| f != "--interactive");
@@ -147,10 +154,13 @@ impl App {
             self.message = Some(format!("no commits in {range}"));
             return;
         }
-        // --autosquash acts on the todo, which git never generates here; the
+        // --autosquash acts on the todo, which git never generates here —
+        // and the rebase.autoSquash config would be overridden by our plan
+        // anyway — so both are applied to the seeded entries instead; the
         // remaining flags are passed through to `git rebase` at confirm.
-        if let Some(i) = flags.iter().position(|f| f == "--autosquash") {
-            flags.remove(i);
+        let flagged = flags.iter().any(|f| f == "--autosquash");
+        flags.retain(|f| f != "--autosquash");
+        if flagged || self.autosquash_configured() {
             entries = todo::autosquash(entries);
         }
         self.push_todo_pane(
@@ -161,6 +171,15 @@ impl App {
                 base: Some(base),
             },
         );
+    }
+
+    /// Whether `rebase.autoSquash` is enabled in git config. Git honors it
+    /// when generating the todo; since we generate (and overwrite) the todo
+    /// ourselves, it has to be honored here instead.
+    fn autosquash_configured(&self) -> bool {
+        self.probe(&["config", "--type=bool", "--get", "rebase.autoSquash"])
+            .as_deref()
+            == Some("true")
     }
 
     /// Edit the remaining todo of the rebase in progress. Plans containing

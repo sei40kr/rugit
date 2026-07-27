@@ -16,12 +16,16 @@ exactly as they do on the command line.
 
 ## Features
 
-- **Magit-style status buffer** — untracked/unstaged/staged files with inline
-  diffs, stashes, and recent commits as a tree of collapsible sections
+- **Magit-style status buffer** — untracked/unmerged/unstaged/staged files
+  with inline diffs, stashes, and recent commits as a tree of collapsible
+  sections
 - **Stage at any granularity** — `s` stages whatever is at point: a file, a
   hunk, or a **single diff line**; `u` unstages the same way
-- **Transient menus** — commit, branch, merge, rebase, cherry-pick, revert,
-  reset, stash, tag, remote, push, pull, fetch, and log popups with
+- **Conflict resolution** — unmerged paths show their conflict kind and
+  combined diff; `s` marks one resolved, `x` restores its markers, and `e`
+  opens a menu for mergetool / keep ours / keep theirs
+- **Transient menus** — commit, branch, merge, conflict, rebase, cherry-pick,
+  revert, reset, stash, tag, remote, push, pull, fetch, and log popups with
   Magit-style switches (`-a` → `--all`, `-f` → `--force-with-lease`, ...),
   value arguments (`--author=...`), and git-config variables
 - **References buffer** — `y` lists branches, remote-tracking branches, and
@@ -97,6 +101,7 @@ Each of these opens a transient menu:
 | `c` | commit |
 | `b` | branch |
 | `m` | merge |
+| `e` | conflict (status buffer) |
 | `r` | rebase |
 | `A` | cherry-pick |
 | `_` | revert |

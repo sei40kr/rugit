@@ -285,6 +285,7 @@ impl App {
                         pane.replace_tree(root);
                         pane.unstaged = snapshot.unstaged.clone();
                         pane.staged = snapshot.staged.clone();
+                        pane.conflicts = snapshot.conflicts.clone();
                     }
                     self.snapshot = Some(snapshot);
                 }

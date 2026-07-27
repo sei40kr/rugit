@@ -35,6 +35,8 @@ pub struct Pane {
     /// from; `committed` is owned by the revision pane that loaded it.
     pub unstaged: Arc<Vec<FileDiff>>,
     pub staged: Arc<Vec<FileDiff>>,
+    /// Combined diffs of the conflicted paths (`Unmerged` area).
+    pub conflicts: Arc<Vec<FileDiff>>,
     pub committed: Vec<FileDiff>,
     /// For a `Log` pane: the revision args that produced it, so `g` can re-run
     /// the same log.
@@ -69,6 +71,7 @@ impl Pane {
             top: 0,
             unstaged: Arc::default(),
             staged: Arc::default(),
+            conflicts: Arc::default(),
             committed: Vec::new(),
             log_args: None,
             todo: None,
@@ -99,6 +102,7 @@ impl Pane {
         let list: &[FileDiff] = match area {
             DiffArea::Unstaged => &self.unstaged,
             DiffArea::Staged => &self.staged,
+            DiffArea::Unmerged => &self.conflicts,
             DiffArea::Committed => &self.committed,
             DiffArea::Untracked => return None,
         };

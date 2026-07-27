@@ -380,6 +380,7 @@ pub fn default_keymaps() -> Keymaps {
         ("S", StageAll),
         ("U", UnstageAll),
         ("x", Discard),
+        ("e", Transient(Menu::Conflict)),
     ] {
         status.bind(spec, cmd);
     }

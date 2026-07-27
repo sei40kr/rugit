@@ -7,6 +7,7 @@
 mod branch;
 mod cherry_pick;
 mod commit;
+mod conflict;
 mod log;
 mod merge;
 mod rebase;
@@ -31,6 +32,12 @@ impl App {
     /// Open a transient menu. Most menus are the static `menu_def`; menus
     /// whose contents depend on repo state pick their definition here.
     pub(super) fn open_transient(&mut self, menu: Menu) {
+        // Every conflict action needs a conflicted path; without one the
+        // menu would only be able to say so, once per action.
+        if menu == Menu::Conflict && self.unmerged_paths().is_empty() {
+            self.message = Some("no conflicted files".into());
+            return;
+        }
         let def = match menu {
             Menu::Merge if self.merging() => &MERGE_IN_PROGRESS,
             Menu::Rebase if self.rebasing() => &REBASE_IN_PROGRESS,
@@ -260,6 +267,9 @@ impl App {
             }
             Merge | MergeEdit | MergeNoCommit | MergeSquash | MergeAbsorb | MergePreview
             | MergeInto | MergeAbort => self.merge_action(action, args),
+            ConflictOurs | ConflictTheirs | ConflictStage | ConflictMergetool | ConflictRestore => {
+                self.conflict_action(action)
+            }
             RebaseUpstream | RebaseElsewhere | RebaseInteractive | RebaseContinue | RebaseSkip
             | RebaseEditTodo | RebaseAbort => self.rebase_action(action, args),
             CherryPick | CherryPickApply | CherryPickContinue | CherryPickSkip

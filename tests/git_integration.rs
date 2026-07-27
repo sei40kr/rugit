@@ -135,7 +135,21 @@ fn conflicted_rebase_is_reported_as_rebasing() {
 
     let snap = git.read_snapshot().unwrap();
     assert_eq!(snap.state.as_deref(), Some("rebasing"));
-    assert_eq!(snap.unmerged, vec!["a.txt"]);
+    let paths: Vec<&str> = snap.unmerged.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(paths, vec!["a.txt"]);
+    assert_eq!(snap.unmerged[0].status_word(), "both modified");
+
+    // The conflicted path is a combined diff of its own, not part of the
+    // unstaged changes (which would make it look stageable hunk by hunk).
+    assert!(snap.unstaged.is_empty(), "unstaged: {:?}", snap.unstaged);
+    assert_eq!(snap.conflicts.len(), 1);
+    assert_eq!(snap.conflicts[0].path, "a.txt");
+    assert!(snap.conflicts[0].is_combined);
+    let lines = &snap.conflicts[0].hunks[0].lines;
+    assert!(
+        lines.iter().any(|l| l.contains("<<<<<<<")),
+        "combined diff without conflict markers: {lines:?}"
+    );
 
     let out = git.run(&["rebase", "--abort"]).unwrap();
     assert!(out.ok(), "rebase --abort failed: {}", out.stderr);

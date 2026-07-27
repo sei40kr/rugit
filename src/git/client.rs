@@ -112,7 +112,12 @@ impl GitClient {
             )
         });
         let st = parse::parse_status_v2(&status?.stdout);
-        let unstaged = Arc::new(parse::parse_diff(&unstaged?.stdout));
+        // The worktree diff carries the conflicted paths as combined diffs;
+        // they belong to the "Unmerged paths" section, not to "Unstaged".
+        let (conflicts, unstaged): (Vec<_>, Vec<_>) = parse::parse_diff(&unstaged?.stdout)
+            .into_iter()
+            .partition(|fd| fd.is_combined);
+        let (conflicts, unstaged) = (Arc::new(conflicts), Arc::new(unstaged));
 
         // `--cached` needs HEAD; on an unborn branch it fails, so retry
         // against the empty tree (such repos are tiny — serial is fine).
@@ -151,6 +156,7 @@ impl GitClient {
             unmerged: st.unmerged,
             unstaged,
             staged,
+            conflicts,
             stashes: parse::parse_stash_list(&stashes),
             recent,
         })

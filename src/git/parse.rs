@@ -1,14 +1,16 @@
 //! Pure parsers for git plumbing/porcelain output. No I/O here — everything is
 //! unit-testable against fixture strings.
 
-use super::types::{BranchInfo, FileDiff, Hunk, LogEntry, RefEntry, RefKind, StashInfo};
+use super::types::{
+    BranchInfo, FileDiff, Hunk, LogEntry, RefEntry, RefKind, StashInfo, UnmergedFile,
+};
 
 /// Result of parsing `git status --porcelain=v2 --branch -z`.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct StatusV2 {
     pub branch: BranchInfo,
     pub untracked: Vec<String>,
-    pub unmerged: Vec<String>,
+    pub unmerged: Vec<UnmergedFile>,
 }
 
 pub fn parse_status_v2(output: &str) -> StatusV2 {
@@ -27,8 +29,12 @@ pub fn parse_status_v2(output: &str) -> StatusV2 {
             // NUL-separated token — consume it.
             tokens.next();
         } else if let Some(rest) = tok.strip_prefix("u ") {
+            // `u <XY> <sub> <m1> <m2> <m3> <mW> <h1> <h2> <h3> <path>`.
             if let Some(path) = nth_field_rest(rest, 9) {
-                st.unmerged.push(path.to_string());
+                st.unmerged.push(UnmergedFile {
+                    path: path.to_string(),
+                    code: rest.split(' ').next().unwrap_or_default().to_string(),
+                });
             }
         }
         // "! " (ignored entries) are skipped.
@@ -96,6 +102,23 @@ pub fn parse_diff(text: &str) -> Vec<FileDiff> {
             cur = Some(fd);
             continue;
         }
+        // `diff --cc`/`diff --combined`: the diff of a conflicted path
+        // against every merge parent. One path, no `a/`+`b/` pair.
+        if let Some(rest) = line
+            .strip_prefix("diff --cc ")
+            .or_else(|| line.strip_prefix("diff --combined "))
+        {
+            flush_hunk(&mut cur, &mut cur_hunk);
+            if let Some(f) = cur.take() {
+                files.push(f);
+            }
+            cur = Some(FileDiff {
+                path: unquote(rest),
+                is_combined: true,
+                ..FileDiff::default()
+            });
+            continue;
+        }
         let Some(fd) = cur.as_mut() else { continue };
 
         if let Some(hunk) = cur_hunk
@@ -133,19 +156,35 @@ pub fn parse_diff(text: &str) -> Vec<FileDiff> {
     files
 }
 
-/// Parse `@@ -a,b +c,d @@ ctx` (counts default to 1 when omitted).
+/// Parse `@@ -a,b +c,d @@ ctx` (counts default to 1 when omitted), and the
+/// combined form of a conflicted path, which repeats the `-` range once per
+/// parent and fences with one more `@` than there are parents
+/// (`@@@ -a,b -c,d +e,f @@@`). The first `-` range stands in as the old side.
 fn parse_hunk_header(line: &str) -> Option<Hunk> {
-    let rest = line.strip_prefix("@@ -")?;
-    let (old, rest) = rest.split_once(" +")?;
-    let (new, _) = rest.split_once(" @@")?;
+    let ats = line.len() - line.trim_start_matches('@').len();
+    if ats < 2 {
+        return None;
+    }
+    let fence = "@".repeat(ats);
+    let rest = line.strip_prefix(&fence)?;
+    let (ranges, _) = rest.split_once(&format!(" {fence}"))?;
     let parse_pair = |s: &str| -> Option<(u32, u32)> {
         match s.split_once(',') {
             Some((a, b)) => Some((a.parse().ok()?, b.parse().ok()?)),
             None => Some((s.parse().ok()?, 1)),
         }
     };
-    let (old_start, old_count) = parse_pair(old)?;
-    let (new_start, new_count) = parse_pair(new)?;
+    let mut old = None;
+    let mut new = None;
+    for part in ranges.split_whitespace() {
+        if let Some(p) = part.strip_prefix('-') {
+            old = old.or(parse_pair(p));
+        } else if let Some(p) = part.strip_prefix('+') {
+            new = parse_pair(p);
+        }
+    }
+    let (old_start, old_count) = old?;
+    let (new_start, new_count) = new?;
     Some(Hunk {
         old_start,
         old_count,
@@ -272,6 +311,21 @@ mod tests {
     }
 
     #[test]
+    fn status_v2_unmerged_carries_conflict_code() {
+        let raw = "# branch.head main\0u UU N... 100644 100644 100644 100644 aaa bbb ccc both.txt\0u DU N... 100644 000000 100644 100644 aaa bbb ccc gone.txt\0";
+        let st = parse_status_v2(raw);
+        let seen: Vec<(&str, &str)> = st
+            .unmerged
+            .iter()
+            .map(|f| (f.path.as_str(), f.status_word()))
+            .collect();
+        assert_eq!(
+            seen,
+            vec![("both.txt", "both modified"), ("gone.txt", "deleted by us")]
+        );
+    }
+
+    #[test]
     fn status_v2_initial_and_rename() {
         let raw = "# branch.oid (initial)\0# branch.head main\x002 R. N... 100644 100644 100644 aaa bbb R100 new.rs\0old.rs\0? x\0";
         let st = parse_status_v2(raw);
@@ -314,6 +368,42 @@ new file mode 100644
         assert!(files[1].is_new);
         assert_eq!(files[1].path, "b.txt");
         assert_eq!(files[1].hunks[0].lines, vec!["+hello"]);
+    }
+
+    #[test]
+    fn diff_combined_of_conflicted_path() {
+        let raw = "\
+diff --cc both.txt
+index b19a1e9,950b81b..0000000
+--- a/both.txt
++++ b/both.txt
+@@@ -1,1 -1,1 +1,5 @@@
+++<<<<<<< HEAD
+ +ours
+++=======
++ theirs
+++>>>>>>> feat
+diff --git a/a.txt b/a.txt
+index 111..222 100644
+--- a/a.txt
++++ b/a.txt
+@@ -1 +1 @@
+-aaa
++bbb
+";
+        let files = parse_diff(raw);
+        assert_eq!(files.len(), 2);
+        assert!(files[0].is_combined);
+        assert_eq!(files[0].path, "both.txt");
+        // The first `-` range stands in as the old side.
+        assert_eq!(files[0].hunks[0].old_start, 1);
+        assert_eq!(files[0].hunks[0].new_count, 5);
+        assert_eq!(files[0].hunks[0].lines.len(), 5);
+        // The combined block must not bleed into the ordinary file after it.
+        assert!(!files[1].is_combined);
+        assert_eq!(files[1].path, "a.txt");
+        assert_eq!(files[1].old_path, None);
+        assert_eq!(files[1].hunks[0].lines, vec!["-aaa", "+bbb"]);
     }
 
     #[test]

@@ -98,6 +98,8 @@ pub enum Menu {
     Commit,
     Branch,
     Merge,
+    /// Resolving a conflicted path (only useful while there are any).
+    Conflict,
     Rebase,
     CherryPick,
     Revert,
@@ -270,6 +272,11 @@ pub const COMMANDS: &[CommandInfo] = &[
         Command::Transient(Menu::Merge),
         "merge",
         "Open the merge menu",
+    ),
+    ci(
+        Command::Transient(Menu::Conflict),
+        "conflict",
+        "Open the conflict-resolution menu",
     ),
     ci(
         Command::Transient(Menu::Rebase),

@@ -82,6 +82,17 @@ pub enum TransientAction {
     MergeInto,
     /// Abort the in-progress merge (after a y/n confirm).
     MergeAbort,
+    /// Resolve a conflicted path by keeping our side of it.
+    ConflictOurs,
+    /// Resolve a conflicted path by keeping their side of it.
+    ConflictTheirs,
+    /// Mark a conflicted path resolved (stage it).
+    ConflictStage,
+    /// Hand a conflicted path to `git mergetool`.
+    ConflictMergetool,
+    /// Rewrite a conflicted path from the index, restoring its conflict
+    /// markers (after a y/n confirm).
+    ConflictRestore,
     /// Opens a picker over revisions, then cherry-picks onto HEAD.
     CherryPick,
     /// Cherry-pick without committing.
@@ -687,6 +698,46 @@ pub static MERGE_IN_PROGRESS: TransientDef = TransientDef {
                 key: "a",
                 desc: "Abort merge",
                 action: TransientAction::MergeAbort,
+            },
+        ],
+    }],
+};
+
+/// Conflict resolution, for the file at point in the "Unmerged paths"
+/// section (any other point picks the file first). Not a Magit menu — there
+/// the same operations live in `magit-file-dispatch`/ediff — but the
+/// conflicted file is the one thing every action here needs.
+pub static CONFLICT: TransientDef = TransientDef {
+    title: "Resolve conflict",
+    defaults: &[],
+    incompatible: &[],
+    groups: &[GroupDef {
+        title: "Actions",
+        items: &[
+            Item::Action {
+                key: "e",
+                desc: "Edit with mergetool",
+                action: TransientAction::ConflictMergetool,
+            },
+            Item::Action {
+                key: "o",
+                desc: "Keep our version",
+                action: TransientAction::ConflictOurs,
+            },
+            Item::Action {
+                key: "t",
+                desc: "Keep their version",
+                action: TransientAction::ConflictTheirs,
+            },
+            Item::Action {
+                key: "s",
+                desc: "Mark resolved",
+                action: TransientAction::ConflictStage,
+            },
+            Item::Action {
+                key: "r",
+                desc: "Restore conflict markers",
+                action: TransientAction::ConflictRestore,
             },
         ],
     }],
@@ -1584,6 +1635,7 @@ pub fn menu_def(menu: Menu) -> &'static TransientDef {
         Menu::Commit => &COMMIT,
         Menu::Branch => &BRANCH,
         Menu::Merge => &MERGE,
+        Menu::Conflict => &CONFLICT,
         Menu::Rebase => &REBASE,
         Menu::CherryPick => &CHERRY_PICK,
         Menu::Revert => &REVERT,

@@ -10,7 +10,9 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::git::client::ProcessEntry;
 use crate::git::todo::{TodoAction, TodoEntry};
-use crate::git::types::{DiffArea, FileDiff, LogEntry, RefEntry, RefKind, StatusSnapshot};
+use crate::git::types::{
+    DiffArea, FileDiff, Hunk, LogEntry, RefEntry, RefKind, StatusSnapshot, UnmergedFile,
+};
 use crate::theme::Theme;
 use crate::ui::section::{Group, Section, SectionValue};
 
@@ -54,15 +56,15 @@ pub fn build_status(t: &Theme, s: &StatusSnapshot) -> Section {
             SectionValue::Group(Group::Unmerged),
             group_heading(t, format!("Unmerged paths ({})", s.unmerged.len())),
         );
-        for path in &s.unmerged {
-            g.children.push(Section::new(
+        for file in &s.unmerged {
+            // The combined diff is missing for conflicts git cannot show
+            // that way (modify/delete); the section then has no hunks.
+            let diff = s.conflicts.iter().find(|fd| fd.path == file.path);
+            g.children.push(unmerged_section(
+                t,
                 g.id,
-                &format!("file:{path}"),
-                SectionValue::Text,
-                Line::from(Span::styled(
-                    format!("conflict   {path}"),
-                    Style::new().fg(t.conflict),
-                )),
+                file,
+                diff.map(|fd| fd.hunks.as_slice()),
             ));
         }
         root.children.push(g);
@@ -224,33 +226,106 @@ pub fn file_section(t: &Theme, parent_id: u64, area: DiffArea, fd: &FileDiff) ->
         )));
     }
     for (hunk_idx, hunk) in fd.hunks.iter().enumerate() {
-        let mut h = Section::new(
-            sec.id,
-            &format!("hunk:{}", hunk.old_start),
-            SectionValue::Hunk {
-                area,
-                path: fd.path.clone(),
-                hunk_idx,
-            },
-            Line::from(Span::styled(
-                hunk.header.clone(),
-                Style::new().fg(t.hunk_header),
-            )),
-        );
-        for l in &hunk.lines {
-            h.push_body(diff_line(t, l));
-        }
-        sec.children.push(h);
+        sec.children
+            .push(hunk_section(t, sec.id, area, &fd.path, hunk_idx, hunk));
     }
     sec
 }
 
-fn diff_line(t: &Theme, l: &str) -> Line<'static> {
-    let style = match l.as_bytes().first() {
-        Some(b'+') => Style::new().fg(t.diff_add),
-        Some(b'-') => Style::new().fg(t.diff_remove),
-        Some(b'\\') => Style::new().dim(),
-        _ => Style::new(),
+/// A conflicted path. Like `file_section`, but the heading names the
+/// conflict kind and the hunks come from a combined diff, so no per-hunk or
+/// per-line staging applies — `Unmerged` is what makes DWIM treat the file
+/// as a whole.
+fn unmerged_section(
+    t: &Theme,
+    parent_id: u64,
+    file: &UnmergedFile,
+    hunks: Option<&[Hunk]>,
+) -> Section {
+    let mut sec = Section::new(
+        parent_id,
+        &format!("file:{}", file.path),
+        SectionValue::File {
+            area: DiffArea::Unmerged,
+            path: file.path.clone(),
+        },
+        Line::from(vec![
+            // Padded to the longest conflict word so the group lines up.
+            Span::styled(
+                format!("{:<15} ", file.status_word()),
+                Style::new().fg(t.conflict),
+            ),
+            Span::styled(file.path.clone(), heading_style()),
+        ]),
+    );
+    let hunks = hunks.unwrap_or_default();
+    if hunks.is_empty() {
+        sec.push_body(Line::from(Span::styled(
+            "(no diff to show — resolve by keeping one side)".to_string(),
+            Style::new().dim(),
+        )));
+    }
+    for (hunk_idx, hunk) in hunks.iter().enumerate() {
+        sec.children.push(hunk_section(
+            t,
+            sec.id,
+            DiffArea::Unmerged,
+            &file.path,
+            hunk_idx,
+            hunk,
+        ));
+    }
+    sec
+}
+
+fn hunk_section(
+    t: &Theme,
+    parent_id: u64,
+    area: DiffArea,
+    path: &str,
+    hunk_idx: usize,
+    hunk: &Hunk,
+) -> Section {
+    let mut h = Section::new(
+        parent_id,
+        &format!("hunk:{}", hunk.old_start),
+        SectionValue::Hunk {
+            area,
+            path: path.to_string(),
+            hunk_idx,
+        },
+        Line::from(Span::styled(
+            hunk.header.clone(),
+            Style::new().fg(t.hunk_header),
+        )),
+    );
+    let prefix = prefix_width(&hunk.header);
+    for l in &hunk.lines {
+        h.push_body(diff_line(t, l, prefix));
+    }
+    h
+}
+
+/// How many prefix columns a hunk's lines carry: one per parent, which the
+/// header's `@` fence counts (`@@` → 1, `@@@` → 2 for a combined diff).
+fn prefix_width(header: &str) -> usize {
+    (header.len() - header.trim_start_matches('@').len())
+        .saturating_sub(1)
+        .max(1)
+}
+
+fn diff_line(t: &Theme, l: &str, prefix: usize) -> Line<'static> {
+    // A combined line is an addition/removal when *any* of its prefix
+    // columns says so ("+ theirs" adds relative to the second parent).
+    let cols = &l.as_bytes()[..prefix.min(l.len())];
+    let style = if cols.first() == Some(&b'\\') {
+        Style::new().dim()
+    } else if cols.contains(&b'+') {
+        Style::new().fg(t.diff_add)
+    } else if cols.contains(&b'-') {
+        Style::new().fg(t.diff_remove)
+    } else {
+        Style::new()
     };
     Line::from(Span::styled(l.to_string(), style))
 }

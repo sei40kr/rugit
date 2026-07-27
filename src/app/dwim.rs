@@ -2,6 +2,8 @@
 //! discard, visit. `s` stages a file, a hunk, or a single diff line
 //! depending on where point is.
 
+use std::fs::File;
+use std::io::{BufRead, BufReader, Read};
 use std::thread;
 
 use crate::git::patch::{self, LineOp};
@@ -38,12 +40,31 @@ impl App {
                     );
                 }
             }
+            // Staging a conflicted path is how it is marked resolved, so
+            // the file (not a hunk of the combined diff) is the unit.
+            SectionValue::File {
+                area: DiffArea::Unmerged,
+                path,
+            }
+            | SectionValue::Hunk {
+                area: DiffArea::Unmerged,
+                path,
+                ..
+            } => self.stage_resolved(vec![path]),
             SectionValue::Group(Group::Untracked) => {
                 let mut args = svec(&["add", "--"]);
                 if let Some(s) = &self.snapshot {
                     args.extend(s.untracked.iter().cloned());
                 }
                 self.run_git_bg("stage untracked files".into(), args, None);
+            }
+            SectionValue::Group(Group::Unmerged) => {
+                let paths = self.unmerged_paths();
+                if paths.is_empty() {
+                    self.message = Some("nothing to stage here".into());
+                    return;
+                }
+                self.stage_resolved(paths);
             }
             SectionValue::Group(Group::Unstaged) => {
                 self.run_git_bg("stage all tracked".into(), svec(&["add", "-u"]), None);
@@ -102,6 +123,18 @@ impl App {
             }
             SectionValue::Group(Group::Staged) => self.unstage_all(),
             SectionValue::File {
+                area: DiffArea::Unmerged,
+                ..
+            }
+            | SectionValue::Hunk {
+                area: DiffArea::Unmerged,
+                ..
+            }
+            | SectionValue::Group(Group::Unmerged) => {
+                self.message =
+                    Some("conflicted: stage to mark resolved, or use the conflict menu".into());
+            }
+            SectionValue::File {
                 area: DiffArea::Untracked | DiffArea::Unstaged,
                 ..
             }
@@ -113,6 +146,63 @@ impl App {
             }
             _ => self.message = Some("nothing to unstage here".into()),
         }
+    }
+
+    /// Stage conflicted paths, which is what marks them resolved. Staging
+    /// unresolved markers is almost never meant, so it confirms first.
+    pub(in crate::app) fn stage_resolved(&mut self, paths: Vec<String>) {
+        let desc = match paths.as_slice() {
+            [path] => format!("mark {path} resolved"),
+            _ => "mark conflicts resolved".to_string(),
+        };
+        let mut args = svec(&["add", "--"]);
+        args.extend(paths.iter().cloned());
+        let unresolved: Vec<&String> = paths
+            .iter()
+            .filter(|p| self.has_conflict_markers(p))
+            .collect();
+        if unresolved.is_empty() {
+            self.run_git_bg(desc, args, None);
+            return;
+        }
+        let prompt = match unresolved.as_slice() {
+            [path] => format!("{path} still has conflict markers; stage anyway?"),
+            many => format!(
+                "{} files still have conflict markers; stage anyway?",
+                many.len()
+            ),
+        };
+        self.confirm = Some(Confirm {
+            prompt,
+            action: PendingAction::Git {
+                desc,
+                args,
+                stdin: None,
+            },
+        });
+    }
+
+    /// Whether the worktree file still has a conflict marker. This runs
+    /// inline on the UI thread, so the scan is capped; a file that is
+    /// unreadable (deleted, binary) or bigger than the cap answers "no" and
+    /// is staged without the extra confirm.
+    fn has_conflict_markers(&self, path: &str) -> bool {
+        const SCAN_LIMIT: u64 = 1 << 20;
+        let Ok(file) = File::open(self.git.repo_root.join(path)) else {
+            return false;
+        };
+        BufReader::new(file.take(SCAN_LIMIT))
+            .lines()
+            .map_while(Result::ok)
+            .any(|l| l.starts_with("<<<<<<< "))
+    }
+
+    /// The conflicted paths of the latest snapshot.
+    pub(in crate::app) fn unmerged_paths(&self) -> Vec<String> {
+        self.snapshot
+            .as_ref()
+            .map(|s| s.unmerged.iter().map(|f| f.path.clone()).collect())
+            .unwrap_or_default()
     }
 
     pub(super) fn unstage_all(&mut self) {
@@ -173,6 +263,44 @@ impl App {
                         desc: format!("discard hunk in {path}"),
                         args: svec(&["apply", "-R", "--recount", "--whitespace=nowarn"]),
                         stdin: Some(patch),
+                    },
+                });
+            }
+            // Discarding a conflict means throwing away the resolution so
+            // far: `checkout --merge` rewrites the file from the index's
+            // stages, restoring the conflict markers.
+            SectionValue::File {
+                area: DiffArea::Unmerged,
+                path,
+            }
+            | SectionValue::Hunk {
+                area: DiffArea::Unmerged,
+                path,
+                ..
+            } => {
+                self.confirm = Some(Confirm {
+                    prompt: format!("Discard conflict resolution of {path}?"),
+                    action: PendingAction::Git {
+                        desc: format!("restore conflict in {path}"),
+                        args: svec(&["checkout", "--merge", "--", &path]),
+                        stdin: None,
+                    },
+                });
+            }
+            SectionValue::Group(Group::Unmerged) => {
+                let paths = self.unmerged_paths();
+                if paths.is_empty() {
+                    self.message = Some("nothing to discard here".into());
+                    return;
+                }
+                let mut args = svec(&["checkout", "--merge", "--"]);
+                args.extend(paths);
+                self.confirm = Some(Confirm {
+                    prompt: "Discard all conflict resolutions?".into(),
+                    action: PendingAction::Git {
+                        desc: "restore all conflicts".into(),
+                        args,
+                        stdin: None,
                     },
                 });
             }

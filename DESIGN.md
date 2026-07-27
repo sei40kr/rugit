@@ -155,7 +155,7 @@ struct Section {
 
 enum SectionValue {
     Root,
-    Group(Group),                       // Untracked / Unstaged / Staged / Stashes / Recent ...
+    Group(Group),                       // Untracked / Unmerged / Unstaged / Staged / Stashes ...
     File { area: DiffArea, path: String },
     Hunk { area: DiffArea, path: String, hunk_idx: usize },
     Commit { hash: String },
@@ -164,8 +164,11 @@ enum SectionValue {
 }
 ```
 
-Carrying `DiffArea` (Untracked / Unstaged / Staged / Committed) in the value
-lets the same `s` key dispatch to the right git operation in every context.
+Carrying `DiffArea` (Untracked / Unstaged / Staged / Unmerged / Committed) in
+the value lets the same `s` key dispatch to the right git operation in every
+context. `Unmerged` is what keeps conflicted paths whole: their diff is a
+combined one (`diff --cc`, one prefix column per merge parent), so no hunk or
+line of it is applicable as a patch.
 The actual diff data (`FileDiff`) is owned per-area by the `Pane` and looked
 up by `(area, path)` at dispatch time.
 
@@ -180,6 +183,8 @@ up by `(area, path)` at dispatch time.
 - `Hunk{Unstaged}` elsewhere → the whole hunk as a patch via
   `git apply --cached`
 - the `Group(Unstaged)` heading → `git add -u`
+- `File{Unmerged}` → `git add -- <path>`, which is what marks a conflict
+  resolved (confirmed first when the file still has conflict markers)
 - anything staged → "already staged" message
 
 **(b) State preservation across refreshes** — every git operation rebuilds

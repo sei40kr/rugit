@@ -8,6 +8,9 @@ pub enum DiffArea {
     Untracked,
     Unstaged,
     Staged,
+    /// Conflicted paths: the index holds several stages, so the diff is a
+    /// combined one and only whole-file operations make sense.
+    Unmerged,
     /// Read-only diffs (revision buffers). Not a target for stage/unstage.
     Committed,
 }
@@ -32,6 +35,9 @@ pub struct FileDiff {
     pub is_new: bool,
     pub is_deleted: bool,
     pub is_binary: bool,
+    /// A combined diff (`diff --cc`) of a conflicted path: hunk lines carry
+    /// one prefix column per parent, so they are not applicable as patches.
+    pub is_combined: bool,
     pub hunks: Vec<Hunk>,
 }
 
@@ -45,6 +51,31 @@ impl FileDiff {
             "renamed "
         } else {
             "modified"
+        }
+    }
+}
+
+/// One conflicted path, from a `u` entry of `git status --porcelain=v2`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnmergedFile {
+    pub path: String,
+    /// The two-letter conflict code ("UU", "DU", ...) describing which side
+    /// did what.
+    pub code: String,
+}
+
+impl UnmergedFile {
+    /// Conflict kind in words, mirroring `git status`' long format.
+    pub fn status_word(&self) -> &'static str {
+        match self.code.as_str() {
+            "DD" => "both deleted",
+            "AU" => "added by us",
+            "UD" => "deleted by them",
+            "UA" => "added by them",
+            "DU" => "deleted by us",
+            "AA" => "both added",
+            "UU" => "both modified",
+            _ => "unmerged",
         }
     }
 }
@@ -119,11 +150,15 @@ pub struct StatusSnapshot {
     /// In-progress operation ("merging", "rebasing", ...), if any.
     pub state: Option<String>,
     pub untracked: Vec<String>,
-    pub unmerged: Vec<String>,
+    pub unmerged: Vec<UnmergedFile>,
     /// `Arc`-shared with the status pane, which needs the same diffs for
     /// dispatch — a large worktree diff must not be deep-copied per refresh.
     pub unstaged: Arc<Vec<FileDiff>>,
     pub staged: Arc<Vec<FileDiff>>,
+    /// Combined diffs of the conflicted paths, split out of the worktree
+    /// diff. Empty for a conflict git cannot show that way (a modify/delete
+    /// leaves no combined diff), so `unmerged` stays the authoritative list.
+    pub conflicts: Arc<Vec<FileDiff>>,
     pub stashes: Vec<StashInfo>,
     pub recent: Vec<LogEntry>,
 }

@@ -156,6 +156,36 @@ impl GitClient {
         })
     }
 
+    /// Unified diff of what a stash would restore. A stash is a merge
+    /// commit (HEAD + index, plus an untracked-files commit when pushed
+    /// with `--include-untracked`), so `git show` prints a combined diff
+    /// that `parse_diff` ignores. Diff against the first parent instead,
+    /// and append the untracked-files commit (third parent) when the
+    /// stash has one.
+    pub fn stash_patch(&self, stash: &str) -> Result<String, GitError> {
+        let mut diff = self
+            .read(&[
+                "diff",
+                "--no-color",
+                "--no-ext-diff",
+                &format!("{stash}^"),
+                stash,
+            ])?
+            .stdout;
+        let untracked = self.run(&[
+            "show",
+            "--no-color",
+            "--format=",
+            "--patch",
+            "--no-ext-diff",
+            &format!("{stash}^3"),
+        ])?;
+        if untracked.ok() {
+            diff.push_str(&untracked.stdout);
+        }
+        Ok(diff)
+    }
+
     /// In-progress operation, detected from marker files in the git dir.
     fn repo_state(&self) -> Option<String> {
         let gd = &self.git_dir;

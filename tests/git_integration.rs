@@ -68,6 +68,36 @@ fn snapshot_untracked_and_unstaged() {
 }
 
 #[test]
+fn stash_patch_is_parseable_and_includes_untracked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let git = init_repo(tmp.path());
+    fs::write(tmp.path().join("a.txt"), "one\n").unwrap();
+    sh(tmp.path(), &["add", "a.txt"]);
+    sh(tmp.path(), &["commit", "-q", "-m", "init"]);
+
+    // A stash with an untracked file has a third parent holding it.
+    fs::write(tmp.path().join("a.txt"), "one\ntwo\n").unwrap();
+    fs::write(tmp.path().join("new.txt"), "x\n").unwrap();
+    sh(tmp.path(), &["stash", "push", "-q", "--include-untracked"]);
+    // A plain stash has only the HEAD and index parents.
+    fs::write(tmp.path().join("a.txt"), "one\nthree\n").unwrap();
+    sh(tmp.path(), &["stash", "push", "-q"]);
+
+    let patch = git.stash_patch("stash@{1}").unwrap();
+    let files = rugit::git::parse::parse_diff(&patch);
+    assert_eq!(files.len(), 2, "tracked change + untracked file:\n{patch}");
+    assert_eq!(files[0].path, "a.txt");
+    assert_eq!(files[0].hunks[0].lines, vec![" one", "+two"]);
+    assert!(files[1].is_new);
+    assert_eq!(files[1].path, "new.txt");
+
+    let patch = git.stash_patch("stash@{0}").unwrap();
+    let files = rugit::git::parse::parse_diff(&patch);
+    assert_eq!(files.len(), 1, "plain stash:\n{patch}");
+    assert_eq!(files[0].hunks[0].lines, vec![" one", "+three"]);
+}
+
+#[test]
 fn stage_and_unstage_whole_hunk_roundtrip() {
     let tmp = tempfile::tempdir().unwrap();
     let git = init_repo(tmp.path());

@@ -132,9 +132,7 @@ impl App {
             }
             TransientAction::RebaseAutosquash => self.rebase_autosquash(args),
             TransientAction::RebaseEditCommit => self.pick_instant_todo(TodoAction::Edit, args),
-            TransientAction::RebaseRewordCommit => {
-                self.pick_instant_todo(TodoAction::Reword, args)
-            }
+            TransientAction::RebaseRewordCommit => self.pick_instant_todo(TodoAction::Reword, args),
             TransientAction::RebaseRemoveCommit => self.pick_instant_todo(TodoAction::Drop, args),
             // Continuing commits the resolved conflict, which can open
             // $EDITOR for the message; hand the terminal over.
@@ -190,8 +188,7 @@ impl App {
         );
         cli.push(base);
         let mut req = EditorRequest::new("autosquash", cli);
-        req.envs
-            .push(("GIT_SEQUENCE_EDITOR".into(), "true".into()));
+        req.envs.push(("GIT_SEQUENCE_EDITOR".into(), "true".into()));
         self.editor_request = Some(req);
     }
 

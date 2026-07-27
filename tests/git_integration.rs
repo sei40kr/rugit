@@ -276,7 +276,12 @@ fn three_commit_repo(dir: &Path) -> GitClient {
 /// for the rebase menu's modify/reword/remove actions.
 fn single_action_plan(git: &GitClient, base: &str, target: &str, action: TodoAction) -> String {
     let out = git
-        .run(&["log", "--reverse", "--format=%h\u{1f}%s", &format!("{base}..HEAD")])
+        .run(&[
+            "log",
+            "--reverse",
+            "--format=%h\u{1f}%s",
+            &format!("{base}..HEAD"),
+        ])
         .unwrap();
     let short = git.run(&["rev-parse", "--short", target]).unwrap();
     let short = short.stdout.trim();
@@ -286,7 +291,11 @@ fn single_action_plan(git: &GitClient, base: &str, target: &str, action: TodoAct
         .map(|l| {
             let (hash, subject) = l.split_once('\u{1f}').unwrap();
             TodoEntry {
-                action: if hash == short { action } else { TodoAction::Pick },
+                action: if hash == short {
+                    action
+                } else {
+                    TodoAction::Pick
+                },
                 hash: hash.to_string(),
                 subject: subject.to_string(),
             }
@@ -348,7 +357,11 @@ fn prepared_edit_plan_stops_at_the_commit_for_amending() {
             "HEAD~2",
         ])
         .unwrap();
-    assert!(out.ok(), "edit rebase failed to stop cleanly: {}", out.stderr);
+    assert!(
+        out.ok(),
+        "edit rebase failed to stop cleanly: {}",
+        out.stderr
+    );
 
     // Stopped at "add a" with the rebase still in progress.
     let snap = git.read_snapshot().unwrap();

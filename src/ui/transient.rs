@@ -740,7 +740,7 @@ pub static REBASE: TransientDef = TransientDef {
                 Item::Switch {
                     key: "-a",
                     flag: "--autosquash",
-                    desc: "Autosquash fixup and squash commits",
+                    desc: "Autosquash",
                 },
                 Item::Switch {
                     key: "-A",
@@ -794,7 +794,7 @@ pub static REBASE: TransientDef = TransientDef {
                 },
                 Item::Action {
                     key: "f",
-                    desc: "Autosquash fixup and squash commits",
+                    desc: "Autosquash",
                     action: TransientAction::RebaseAutosquash,
                 },
                 Item::Action {

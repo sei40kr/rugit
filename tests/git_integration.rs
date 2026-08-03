@@ -255,6 +255,183 @@ fn instant_fixup_folds_staged_changes_into_target() {
     );
 }
 
+/// Three commits on main for the single-commit rebase tests: base, "add a",
+/// "add b". Returns the client.
+fn three_commit_repo(dir: &Path) -> GitClient {
+    let git = init_repo(dir);
+    for (file, content, msg) in [
+        ("base.txt", "base\n", "base"),
+        ("a.txt", "one\n", "add a"),
+        ("b.txt", "two\n", "add b"),
+    ] {
+        fs::write(dir.join(file), content).unwrap();
+        sh(dir, &["add", "."]);
+        sh(dir, &["commit", "-q", "-m", msg]);
+    }
+    git
+}
+
+/// The pick-everything plan for `base..HEAD`, with `action` applied to the
+/// entry whose hash matches `target` — what `instant_todo_rebase` prepares
+/// for the rebase menu's modify/reword/remove actions.
+fn single_action_plan(git: &GitClient, base: &str, target: &str, action: TodoAction) -> String {
+    let out = git
+        .run(&[
+            "log",
+            "--reverse",
+            "--format=%h\u{1f}%s",
+            &format!("{base}..HEAD"),
+        ])
+        .unwrap();
+    let short = git.run(&["rev-parse", "--short", target]).unwrap();
+    let short = short.stdout.trim();
+    let entries: Vec<TodoEntry> = out
+        .stdout
+        .lines()
+        .map(|l| {
+            let (hash, subject) = l.split_once('\u{1f}').unwrap();
+            TodoEntry {
+                action: if hash == short {
+                    action
+                } else {
+                    TodoAction::Pick
+                },
+                hash: hash.to_string(),
+                subject: subject.to_string(),
+            }
+        })
+        .collect();
+    todo::serialize_todo(&entries)
+}
+
+/// The command behind the rebase menu's "remove a commit" (`r k`): a
+/// background `rebase --interactive` whose todo is the prepared plan with
+/// the victim dropped, installed via `sequence.editor=cp`. Must never stop
+/// for an editor.
+#[test]
+fn prepared_drop_plan_removes_a_commit_headlessly() {
+    let tmp = tempfile::tempdir().unwrap();
+    let git = three_commit_repo(tmp.path());
+
+    let plan = single_action_plan(&git, "HEAD~2", "HEAD~1", TodoAction::Drop);
+    let plan_path = tmp.path().join("plan");
+    fs::write(&plan_path, plan).unwrap();
+
+    let out = git
+        .run(&[
+            "-c",
+            &format!("sequence.editor=cp '{}'", plan_path.display()),
+            "rebase",
+            "--interactive",
+            "--autostash",
+            "HEAD~2",
+        ])
+        .unwrap();
+    assert!(out.ok(), "drop rebase failed: {}", out.stderr);
+
+    let snap = git.read_snapshot().unwrap();
+    assert_eq!(snap.state, None);
+    let subjects: Vec<&str> = snap.recent.iter().map(|c| c.subject.as_str()).collect();
+    assert_eq!(subjects, vec!["add b", "base"]);
+    assert!(!tmp.path().join("a.txt").exists());
+}
+
+/// The command behind "modify a commit" (`r m`): the same prepared-plan
+/// rebase with the target set to `edit`, which stops there for amending
+/// without ever opening an editor.
+#[test]
+fn prepared_edit_plan_stops_at_the_commit_for_amending() {
+    let tmp = tempfile::tempdir().unwrap();
+    let git = three_commit_repo(tmp.path());
+
+    let plan = single_action_plan(&git, "HEAD~2", "HEAD~1", TodoAction::Edit);
+    let plan_path = tmp.path().join("plan");
+    fs::write(&plan_path, plan).unwrap();
+
+    let out = git
+        .run(&[
+            "-c",
+            &format!("sequence.editor=cp '{}'", plan_path.display()),
+            "rebase",
+            "--interactive",
+            "HEAD~2",
+        ])
+        .unwrap();
+    assert!(
+        out.ok(),
+        "edit rebase failed to stop cleanly: {}",
+        out.stderr
+    );
+
+    // Stopped at "add a" with the rebase still in progress.
+    let snap = git.read_snapshot().unwrap();
+    assert_eq!(snap.state.as_deref(), Some("rebasing"));
+    let head = git.run(&["log", "-1", "--format=%s"]).unwrap();
+    assert_eq!(head.stdout.trim(), "add a");
+
+    let out = git.run(&["rebase", "--continue"]).unwrap();
+    assert!(out.ok(), "rebase --continue failed: {}", out.stderr);
+    assert_eq!(git.read_snapshot().unwrap().state, None);
+}
+
+/// The command behind "reword a commit" (`r w`, Magit's instant reword):
+/// the prepared plan sets the target to `reword`, `GIT_SEQUENCE_EDITOR`
+/// installs it, and only the message editor opens — the rebase finishes by
+/// itself.
+#[test]
+fn prepared_reword_plan_rewords_a_commit_in_one_step() {
+    let tmp = tempfile::tempdir().unwrap();
+    let git = three_commit_repo(tmp.path());
+
+    let plan = single_action_plan(&git, "HEAD~2", "HEAD~1", TodoAction::Reword);
+    let plan_path = tmp.path().join("plan");
+    fs::write(&plan_path, plan).unwrap();
+
+    let status = Command::new("git")
+        .args(["rebase", "--interactive", "HEAD~2"])
+        .env(
+            "GIT_SEQUENCE_EDITOR",
+            format!("cp '{}'", plan_path.display()),
+        )
+        // Stand-in for the user's $EDITOR: replace the message outright.
+        .env("GIT_EDITOR", r#"sh -c 'printf "add a reworded\n" >"$1"' x"#)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .current_dir(tmp.path())
+        .status()
+        .expect("spawn git rebase");
+    assert!(status.success(), "reword rebase failed");
+
+    let snap = git.read_snapshot().unwrap();
+    assert_eq!(snap.state, None);
+    let subjects: Vec<&str> = snap.recent.iter().map(|c| c.subject.as_str()).collect();
+    assert_eq!(subjects, vec!["add b", "add a reworded", "base"]);
+    // Only the message changed.
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("a.txt")).unwrap(),
+        "one\n"
+    );
+}
+
+/// The command behind "rebase a subset" (`r s`): `--onto` moves only the
+/// span from the chosen commit (inclusive) to HEAD.
+#[test]
+fn subset_rebase_moves_only_the_chosen_span() {
+    let tmp = tempfile::tempdir().unwrap();
+    let git = three_commit_repo(tmp.path());
+    // A side branch to land the subset on.
+    sh(tmp.path(), &["branch", "target", "HEAD~2"]);
+
+    // Move just "add b" (HEAD, inclusive) onto target: --onto target HEAD^.
+    let out = git
+        .run(&["rebase", "--autostash", "--onto", "target", "HEAD~1"])
+        .unwrap();
+    assert!(out.ok(), "subset rebase failed: {}", out.stderr);
+
+    let snap = git.read_snapshot().unwrap();
+    let subjects: Vec<&str> = snap.recent.iter().map(|c| c.subject.as_str()).collect();
+    assert_eq!(subjects, vec!["add b", "base"]);
+}
+
 #[test]
 fn stage_single_line_from_hunk() {
     let tmp = tempfile::tempdir().unwrap();

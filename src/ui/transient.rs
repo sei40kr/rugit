@@ -102,12 +102,31 @@ pub enum TransientAction {
     RevertSkip,
     /// Abort the in-progress revert (after a y/n confirm).
     RevertAbort,
+    /// Rebase the current branch onto its push-remote branch.
+    RebaseOntoPushRemote,
     /// Rebase the current branch onto its upstream.
     RebaseUpstream,
     /// Opens a picker over branches, then rebases onto the chosen one.
     RebaseElsewhere,
     /// Like `RebaseElsewhere`, but interactive: the todo list opens in $EDITOR.
     RebaseInteractive,
+    /// Opens pickers for the new base and the first commit to move, then
+    /// rebases just that span with `--onto` (magit-rebase-subset).
+    RebaseSubset,
+    /// Fold `fixup!`/`squash!` commits into their targets across the
+    /// commits not on the upstream, accepting the todo as generated
+    /// (magit-rebase-autosquash).
+    RebaseAutosquash,
+    /// Opens a picker over commits, then starts a rebase that stops at the
+    /// chosen commit for amending (magit-rebase-edit-commit).
+    RebaseEditCommit,
+    /// Opens a picker over commits, then rewords just that commit: $EDITOR
+    /// opens on its message and the rebase finishes by itself
+    /// (magit-rebase-reword-commit).
+    RebaseRewordCommit,
+    /// Opens a picker over commits, then removes the chosen commit with a
+    /// rebase whose todo drops it (magit-rebase-remove-commit).
+    RebaseRemoveCommit,
     /// Continue the in-progress rebase (may open $EDITOR for a message).
     RebaseContinue,
     /// Skip the commit that stopped the in-progress rebase.
@@ -721,7 +740,7 @@ pub static REBASE: TransientDef = TransientDef {
                 Item::Switch {
                     key: "-a",
                     flag: "--autosquash",
-                    desc: "Autosquash fixup and squash commits",
+                    desc: "Autosquash",
                 },
                 Item::Switch {
                     key: "-A",
@@ -741,8 +760,13 @@ pub static REBASE: TransientDef = TransientDef {
             ],
         },
         GroupDef {
-            title: "Actions",
+            title: "Rebase onto",
             items: &[
+                Item::Action {
+                    key: "p",
+                    desc: "Rebase onto push-remote",
+                    action: TransientAction::RebaseOntoPushRemote,
+                },
                 Item::Action {
                     key: "u",
                     desc: "Rebase onto upstream",
@@ -753,10 +777,40 @@ pub static REBASE: TransientDef = TransientDef {
                     desc: "Rebase onto elsewhere",
                     action: TransientAction::RebaseElsewhere,
                 },
+            ],
+        },
+        GroupDef {
+            title: "Rebase",
+            items: &[
                 Item::Action {
                     key: "i",
                     desc: "Rebase interactively",
                     action: TransientAction::RebaseInteractive,
+                },
+                Item::Action {
+                    key: "s",
+                    desc: "Rebase a subset",
+                    action: TransientAction::RebaseSubset,
+                },
+                Item::Action {
+                    key: "f",
+                    desc: "Autosquash",
+                    action: TransientAction::RebaseAutosquash,
+                },
+                Item::Action {
+                    key: "m",
+                    desc: "Modify a commit",
+                    action: TransientAction::RebaseEditCommit,
+                },
+                Item::Action {
+                    key: "w",
+                    desc: "Reword a commit",
+                    action: TransientAction::RebaseRewordCommit,
+                },
+                Item::Action {
+                    key: "k",
+                    desc: "Remove a commit",
+                    action: TransientAction::RebaseRemoveCommit,
                 },
             ],
         },
@@ -2001,6 +2055,29 @@ mod tests {
                 assert_eq!(args, vec!["--interactive"]);
             }
             other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn rebase_menu_offers_magits_single_commit_and_subset_actions() {
+        // The keys mirror magit-rebase: p/u/e rebase onto something, while
+        // i/s/f/m/w/k start the interactive family.
+        let mut st = TransientState::new(&REBASE);
+        for (ch, action) in [
+            ('p', TransientAction::RebaseOntoPushRemote),
+            ('s', TransientAction::RebaseSubset),
+            ('f', TransientAction::RebaseAutosquash),
+            ('m', TransientAction::RebaseEditCommit),
+            ('w', TransientAction::RebaseRewordCommit),
+            ('k', TransientAction::RebaseRemoveCommit),
+        ] {
+            match st.on_key(&key(ch)) {
+                TransientResult::Invoke(got, args) => {
+                    assert_eq!(got, action);
+                    assert_eq!(args, vec!["--autostash"]);
+                }
+                other => panic!("unexpected for {ch:?}: {other:?}"),
+            }
         }
     }
 

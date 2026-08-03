@@ -260,8 +260,11 @@ impl App {
             }
             Merge | MergeEdit | MergeNoCommit | MergeSquash | MergeAbsorb | MergePreview
             | MergeInto | MergeAbort => self.merge_action(action, args),
-            RebaseUpstream | RebaseElsewhere | RebaseInteractive | RebaseContinue | RebaseSkip
-            | RebaseEditTodo | RebaseAbort => self.rebase_action(action, args),
+            RebaseOntoPushRemote | RebaseUpstream | RebaseElsewhere | RebaseInteractive
+            | RebaseSubset | RebaseAutosquash | RebaseEditCommit | RebaseRewordCommit
+            | RebaseRemoveCommit | RebaseContinue | RebaseSkip | RebaseEditTodo | RebaseAbort => {
+                self.rebase_action(action, args)
+            }
             CherryPick | CherryPickApply | CherryPickContinue | CherryPickSkip
             | CherryPickAbort => self.cherry_pick_action(action, args),
             Revert | RevertNoCommit | RevertContinue | RevertSkip | RevertAbort => {

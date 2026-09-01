@@ -303,9 +303,9 @@ impl App {
         let Some(pane) = self.panes.last() else {
             return;
         };
-        let rev = match pane.value_at_cursor() {
-            SectionValue::Commit { hash } => hash,
-            SectionValue::Stash { index } => format!("stash@{{{index}}}"),
+        let (rev, is_stash) = match pane.value_at_cursor() {
+            SectionValue::Commit { hash } => (hash, false),
+            SectionValue::Stash { index } => (format!("stash@{{{index}}}"), true),
             _ => {
                 self.message = Some("nothing to visit here".into());
                 return;
@@ -319,8 +319,10 @@ impl App {
                 .run(&["show", "--no-color", "--no-patch", "--format=medium", &rev])
                 .map(|o| o.stdout)
                 .unwrap_or_default();
-            let diff = git
-                .run(&[
+            let diff = if is_stash {
+                git.stash_patch(&rev).unwrap_or_default()
+            } else {
+                git.run(&[
                     "show",
                     "--no-color",
                     "--format=",
@@ -329,7 +331,8 @@ impl App {
                     &rev,
                 ])
                 .map(|o| o.stdout)
-                .unwrap_or_default();
+                .unwrap_or_default()
+            };
             let _ = tx.send(AppEvent::RevisionReady {
                 title: rev,
                 header,

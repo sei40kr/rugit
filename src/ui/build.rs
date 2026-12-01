@@ -10,7 +10,9 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::git::client::ProcessEntry;
 use crate::git::todo::{TodoAction, TodoEntry};
-use crate::git::types::{DiffArea, FileDiff, LogEntry, RefEntry, RefKind, StatusSnapshot};
+use crate::git::types::{
+    DiffArea, FileDiff, LogEntry, RebaseInfo, RefEntry, RefKind, SeqKind, StatusSnapshot,
+};
 use crate::theme::Theme;
 use crate::ui::section::{Group, Section, SectionValue};
 
@@ -25,6 +27,10 @@ fn group_heading(t: &Theme, text: String) -> Line<'static> {
 pub fn build_status(t: &Theme, s: &StatusSnapshot) -> Section {
     let mut root = Section::root();
     root.body = header_lines(t, s).into_iter().map(Rc::new).collect();
+
+    if let Some(r) = &s.rebase {
+        root.children.push(rebase_section(t, r));
+    }
 
     if !s.untracked.is_empty() {
         let mut g = Section::new(
@@ -154,6 +160,42 @@ pub fn build_status(t: &Theme, s: &StatusSnapshot) -> Section {
         )));
     }
     root
+}
+
+/// The rebase-in-progress section (Magit's rebase-sequence section): one
+/// commit per row, newest first — remaining todo lines, the stopped-at
+/// commit, commits already applied, and the base being rebased onto. Each
+/// row is a `Commit` section, so RET (visit) shows the commit and the
+/// cursor sticks to it across refreshes.
+fn rebase_section(t: &Theme, r: &RebaseInfo) -> Section {
+    let mut g = Section::new(
+        0,
+        "group:rebase",
+        SectionValue::Group(Group::Rebase),
+        group_heading(t, format!("Rebasing {} onto {}", r.head_name, r.onto_name)),
+    );
+    for step in &r.steps {
+        let word_style = Style::new().fg(match step.kind {
+            SeqKind::Pending => t.todo_action,
+            SeqKind::Stop => t.sequence_stop,
+            SeqKind::Done => t.sequence_done,
+            SeqKind::Onto => t.sequence_onto,
+        });
+        g.children.push(Section::new(
+            g.id,
+            &format!("commit:{}", step.hash),
+            SectionValue::Commit {
+                hash: step.hash.clone(),
+            },
+            Line::from(vec![
+                // Same column as the todo editor: widest word is 6, pad to 7.
+                Span::styled(format!("{:<7}", step.word), word_style),
+                Span::styled(step.hash.clone(), Style::new().fg(t.hash)),
+                Span::raw(format!(" {}", step.subject)),
+            ]),
+        ));
+    }
+    g
 }
 
 fn header_lines(t: &Theme, s: &StatusSnapshot) -> Vec<Line<'static>> {
@@ -685,6 +727,55 @@ mod tests {
         assert!(drop_span.style.add_modifier.contains(Modifier::CROSSED_OUT));
         // The trailing child is the dim key-hint block, not a commit.
         assert_eq!(root.children.last().unwrap().value, SectionValue::Text);
+    }
+
+    #[test]
+    fn status_shows_rebase_progress_first() {
+        use crate::git::types::{RebaseInfo, SeqKind, SeqStep, StatusSnapshot};
+        let t = Theme::default();
+        let step = |kind, word: &str, hash: &str, subject: &str| SeqStep {
+            kind,
+            word: word.into(),
+            hash: hash.into(),
+            subject: subject.into(),
+        };
+        let snap = StatusSnapshot {
+            untracked: vec!["new.txt".into()],
+            rebase: Some(RebaseInfo {
+                head_name: "topic".into(),
+                onto_name: "main".into(),
+                steps: vec![
+                    step(SeqKind::Pending, "pick", "bbb", "second"),
+                    step(SeqKind::Stop, "stop", "aaa", "first"),
+                    step(SeqKind::Onto, "onto", "eee", "base"),
+                ],
+            }),
+            ..Default::default()
+        };
+        let root = build_status(&t, &snap);
+        // The rebase section comes first, before the file lists.
+        let g = &root.children[0];
+        assert_eq!(g.heading.to_string(), "Rebasing topic onto main");
+        assert_eq!(g.value, SectionValue::Group(Group::Rebase));
+        assert_eq!(g.children[0].heading.to_string(), "pick   bbb second");
+        // Rows are Commit sections so RET visits them.
+        assert_eq!(
+            g.children[1].value,
+            SectionValue::Commit { hash: "aaa".into() }
+        );
+        // Step words carry their sequence colors.
+        assert_eq!(
+            g.children[1].heading.spans[0].style.fg,
+            Some(t.sequence_stop)
+        );
+        assert_eq!(
+            g.children[2].heading.spans[0].style.fg,
+            Some(t.sequence_onto)
+        );
+        assert!(root.children[1]
+            .heading
+            .to_string()
+            .starts_with("Untracked files"));
     }
 
     #[test]

@@ -7,7 +7,8 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 
 use super::parse;
-use super::types::StatusSnapshot;
+use super::todo::{self, TodoAction, TodoEntry};
+use super::types::{RebaseInfo, StatusSnapshot};
 
 /// SHA-1 of the empty tree; lets `diff --cached` work on an unborn branch.
 pub const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -147,6 +148,7 @@ impl GitClient {
             branch: st.branch,
             head_summary,
             state: self.repo_state(),
+            rebase: self.read_rebase(),
             untracked: st.untracked,
             unmerged: st.unmerged,
             unstaged,
@@ -154,6 +156,134 @@ impl GitClient {
             stashes: parse::parse_stash_list(&stashes),
             recent,
         })
+    }
+
+    /// Progress of the rebase in progress (`None` when not rebasing):
+    /// sequencer files plus a few small git reads. The file reads never
+    /// take locks, and the git reads only ever run mid-rebase.
+    fn read_rebase(&self) -> Option<RebaseInfo> {
+        let (dir, interactive) = if self.git_dir.join("rebase-merge").exists() {
+            ("rebase-merge", true)
+        } else if self.git_dir.join("rebase-apply").exists() {
+            ("rebase-apply", false)
+        } else {
+            return None;
+        };
+        let seq = self.git_dir.join(dir);
+        let line = |name: &str| -> Option<String> {
+            let text = std::fs::read_to_string(seq.join(name)).ok()?;
+            let first = text.lines().next().unwrap_or("").trim().to_string();
+            (!first.is_empty()).then_some(first)
+        };
+        // `onto` is missing for a plain `git am`; no section then.
+        let onto = line("onto")?;
+        let head_name = line("head-name")
+            .map(|n| n.strip_prefix("refs/heads/").unwrap_or(&n).to_string())
+            .unwrap_or_else(|| "(detached)".into());
+
+        // Short hash + subject of a single commit; `None` if unresolvable.
+        let lookup = |rev: &str| -> Option<(String, String)> {
+            let out = self.run(&["log", "-1", "--format=%h\u{1f}%s", rev]).ok()?;
+            out.ok()
+                .then(|| parse::parse_hash_subject(&out.stdout).into_iter().next())
+                .flatten()
+        };
+        let onto_commit = lookup(&onto)?;
+        let stop = if interactive {
+            line("stopped-sha")
+        } else {
+            line("original-commit")
+        }
+        .and_then(|sha| lookup(&sha));
+
+        // The sequencer's files carry full ids; display wants short ones.
+        let mut pending = if interactive {
+            std::fs::read_to_string(seq.join("git-rebase-todo"))
+                .map(|t| todo::parse_todo_display(&t))
+                .unwrap_or_default()
+        } else {
+            self.apply_backend_pending(&seq, stop.as_ref().map(|(h, _)| h.as_str()))
+        };
+        self.abbreviate_todo(&mut pending);
+
+        let done = match self.run(&["log", "--format=%h\u{1f}%s", &format!("{onto}..HEAD")]) {
+            Ok(out) if out.ok() => parse::parse_hash_subject(&out.stdout),
+            _ => Vec::new(),
+        };
+
+        // Name the base like Magit does ("onto main"), falling back to its
+        // short hash when no branch points there.
+        let onto_name = match self.run(&[
+            "name-rev",
+            "--name-only",
+            "--no-undefined",
+            "--refs=refs/heads/*",
+            &onto,
+        ]) {
+            Ok(out) if out.ok() && !out.stdout.trim().is_empty() => out.stdout.trim().to_string(),
+            _ => onto_commit.0.clone(),
+        };
+
+        Some(RebaseInfo {
+            head_name,
+            onto_name,
+            steps: parse::assemble_rebase_steps(
+                &pending,
+                stop.as_ref().map(|(h, s)| (h.as_str(), s.as_str())),
+                &done,
+                (&onto_commit.0, &onto_commit.1),
+            ),
+        })
+    }
+
+    /// Pending commits of an am-backend rebase (`--apply`): the mailbox
+    /// patch files numbered `next..=last`, minus the one being applied.
+    fn apply_backend_pending(&self, seq: &Path, stop: Option<&str>) -> Vec<TodoEntry> {
+        let num = |name: &str| -> Option<u32> {
+            std::fs::read_to_string(seq.join(name))
+                .ok()?
+                .trim()
+                .parse()
+                .ok()
+        };
+        let (Some(next), Some(last)) = (num("next"), num("last")) else {
+            return Vec::new();
+        };
+        (next..=last)
+            .filter_map(|i| {
+                let text = std::fs::read_to_string(seq.join(format!("{i:04}"))).ok()?;
+                let (hash, subject) = parse::parse_mail_patch(&text)?;
+                if stop.is_some_and(|s| hash.starts_with(s) || s.starts_with(&hash)) {
+                    return None;
+                }
+                Some(TodoEntry {
+                    action: TodoAction::Pick,
+                    hash,
+                    subject,
+                })
+            })
+            .collect()
+    }
+
+    /// Replace pending entries' ids and subjects via one batched no-walk
+    /// log, abbreviating the full ids the sequencer's files carry. Entries
+    /// are kept verbatim when any id fails to resolve.
+    fn abbreviate_todo(&self, entries: &mut [TodoEntry]) {
+        if entries.is_empty() {
+            return;
+        }
+        let mut args = vec!["log", "--no-walk=unsorted", "--format=%h\u{1f}%s"];
+        args.extend(entries.iter().map(|e| e.hash.as_str()));
+        let Ok(out) = self.run(&args) else {
+            return;
+        };
+        let short = parse::parse_hash_subject(&out.stdout);
+        if out.ok() && short.len() == entries.len() {
+            for (e, (hash, subject)) in entries.iter_mut().zip(short) {
+                e.hash = hash;
+                e.subject = subject;
+            }
+        }
     }
 
     /// In-progress operation, detected from marker files in the git dir.

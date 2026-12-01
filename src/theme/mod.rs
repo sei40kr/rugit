@@ -57,6 +57,9 @@ theme! {
     log_author:      Color::Blue     => "log-author",        // log margin author
     log_date:        Color::Gray     => "log-date",          // log margin date
     todo_action:     Color::Magenta  => "todo-action",       // rebase todo verbs
+    sequence_stop:   Color::Yellow   => "sequence-stop",     // rebase stopped-at commit
+    sequence_done:   Color::DarkGray => "sequence-done",     // rebase applied commits
+    sequence_onto:   Color::DarkGray => "sequence-onto",     // rebase base commit
     // Diffs
     hunk_header:     Color::Cyan     => "hunk-header",
     diff_add:        Color::Green    => "diff-add",

@@ -46,6 +46,9 @@ pub(super) fn build() -> Theme {
         log_author: orange,   // magit-log-author
         log_date: blue,       // magit-log-date
         todo_action: magenta, // rebase todo verbs
+        sequence_stop: green, // magit-sequence-stop
+        sequence_done: base1, // magit-sequence-done (inherits magit-hash)
+        sequence_onto: base1, // magit-sequence-onto (inherits magit-sequence-done)
         // Diffs
         hunk_header: violet, // magit-diff-hunk-heading
         diff_add: green,     // vc-added / magit-diffstat-added

@@ -110,6 +110,46 @@ pub struct BranchInfo {
     pub behind: i64,
 }
 
+/// How a commit relates to the rebase in progress — decides its color in
+/// the status buffer's rebase section.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SeqKind {
+    /// Still to be applied (a remaining `git-rebase-todo` line).
+    Pending,
+    /// The commit the rebase stopped at (a conflict or an `edit`).
+    Stop,
+    /// Already applied onto the new base.
+    Done,
+    /// The new base itself.
+    Onto,
+}
+
+/// One row of the rebase progress display.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeqStep {
+    pub kind: SeqKind,
+    /// The word shown before the hash: the todo action for pending steps,
+    /// "stop"/"done"/"onto" otherwise.
+    pub word: String,
+    /// Abbreviated commit hash.
+    pub hash: String,
+    pub subject: String,
+}
+
+/// The rebase in progress, shown by the status buffer as Magit's
+/// rebase-sequence section ("Rebasing feature onto main").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RebaseInfo {
+    /// The branch being rebased, or "(detached)".
+    pub head_name: String,
+    /// What it is being rebased onto: a branch name when one matches,
+    /// else the abbreviated hash.
+    pub onto_name: String,
+    /// Steps newest-first, read top-to-bottom like a log: pending todo
+    /// lines, the stop, applied commits, then the base.
+    pub steps: Vec<SeqStep>,
+}
+
 /// Everything the status buffer needs, read in one refresh pass.
 #[derive(Debug, Clone, Default)]
 pub struct StatusSnapshot {
@@ -118,6 +158,8 @@ pub struct StatusSnapshot {
     pub head_summary: Option<String>,
     /// In-progress operation ("merging", "rebasing", ...), if any.
     pub state: Option<String>,
+    /// Progress of the rebase in progress, if any.
+    pub rebase: Option<RebaseInfo>,
     pub untracked: Vec<String>,
     pub unmerged: Vec<String>,
     /// `Arc`-shared with the status pane, which needs the same diffs for

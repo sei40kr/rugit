@@ -77,6 +77,33 @@ pub fn parse_todo(text: &str) -> Result<Vec<TodoEntry>, String> {
     Ok(out)
 }
 
+/// Like `parse_todo`, but for *display* (the status buffer's rebase
+/// progress): lines that are not commits or that the editor cannot
+/// represent (`exec`, `break`, `label`, ...) are skipped instead of
+/// failing the whole parse — Magit's rebase section does the same.
+pub fn parse_todo_display(text: &str) -> Vec<TodoEntry> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut parts = line.splitn(3, ' ');
+        let Some(action) = TodoAction::from_word(parts.next().unwrap_or_default()) else {
+            continue;
+        };
+        let Some(hash) = parts.next() else {
+            continue;
+        };
+        out.push(TodoEntry {
+            action,
+            hash: hash.to_string(),
+            subject: parts.next().unwrap_or_default().to_string(),
+        });
+    }
+    out
+}
+
 /// Serialize entries back into the format git's sequencer reads. `drop`
 /// lines are written out (rather than omitted) so the intent stays visible
 /// in the file.
@@ -181,6 +208,15 @@ mod tests {
     fn parse_rejects_unsupported_instructions() {
         assert!(parse_todo("exec make test\n").is_err());
         assert!(parse_todo("break\n").is_err());
+    }
+
+    #[test]
+    fn parse_display_skips_unsupported_instructions() {
+        let text = "exec make test\nbreak\nlabel onto\npick abc123 first\n# comment\n";
+        assert_eq!(
+            parse_todo_display(text),
+            vec![e(TodoAction::Pick, "abc123", "first")]
+        );
     }
 
     #[test]

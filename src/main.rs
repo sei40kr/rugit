@@ -83,26 +83,27 @@ fn run(
 }
 
 /// Put `text` on the system clipboard. A real clipboard tool is preferred so
-/// success or failure is observable via its exit status; when none is
-/// installed we fall back to an OSC 52 escape sequence (fire-and-forget, but
-/// works over SSH and in a bare terminal — the terminal must have OSC 52
-/// enabled, e.g. tmux `set -g set-clipboard on`).
+/// success or failure is observable via its exit status; over SSH, or when
+/// none is installed or can reach its display server, we fall back to an
+/// OSC 52 escape sequence (fire-and-forget, but works over SSH and in a bare
+/// terminal — the terminal must have OSC 52 enabled, e.g. tmux
+/// `set -g set-clipboard on`).
 ///
-/// Returns `Err` only when a clipboard tool *is* present but fails; a missing
-/// tool is not an error (we fall through to OSC 52).
+/// Returns `Err` only when an available clipboard tool fails; a missing tool
+/// is not an error (we fall through to OSC 52).
 fn copy_to_clipboard(text: &str) -> std::io::Result<()> {
-    // (binary, args) in preference order: Wayland, X11 (xclip / xsel), macOS.
-    const TOOLS: &[(&str, &[&str])] = &[
-        ("wl-copy", &[]),
-        ("xclip", &["-selection", "clipboard"]),
-        ("xsel", &["--clipboard", "--input"]),
-        ("pbcopy", &[]),
-    ];
+    // In preference order: Wayland, X11, macOS.
+    const TOOLS: &[&dyn ClipboardTool] = &[&WlCopy, &Xclip, &Xsel, &Pbcopy];
+    if is_ssh() {
+        return osc52(text);
+    }
     let mut tool_error = None;
-    for (bin, args) in TOOLS {
-        match run_clipboard_tool(bin, args, text) {
-            Ok(true) => return Ok(()), // ran and exited 0
-            Ok(false) => {}            // not installed — try the next
+    for tool in TOOLS {
+        if !tool.is_available() {
+            continue;
+        }
+        match tool.copy(text) {
+            Ok(()) => return Ok(()),
             Err(e) => tool_error = Some(e),
         }
     }
@@ -115,22 +116,89 @@ fn copy_to_clipboard(text: &str) -> std::io::Result<()> {
     osc52(text)
 }
 
-/// Pipe `text` into a clipboard `bin`. `Ok(true)` = ran and exited 0,
-/// `Ok(false)` = binary not installed (fall through), `Err` = ran but failed.
-fn run_clipboard_tool(bin: &str, args: &[&str], text: &str) -> std::io::Result<bool> {
-    use std::io::{Error, ErrorKind, Write};
+/// A program that copies text to the system clipboard.
+trait ClipboardTool {
+    /// Whether the tool can reach a clipboard.
+    fn is_available(&self) -> bool;
+
+    fn copy(&self, text: &str) -> std::io::Result<()>;
+}
+
+struct WlCopy;
+
+impl ClipboardTool for WlCopy {
+    fn is_available(&self) -> bool {
+        is_set("WAYLAND_DISPLAY") && on_path("wl-copy")
+    }
+
+    fn copy(&self, text: &str) -> std::io::Result<()> {
+        pipe_to("wl-copy", &[], text)
+    }
+}
+
+struct Xclip;
+
+impl ClipboardTool for Xclip {
+    fn is_available(&self) -> bool {
+        is_set("DISPLAY") && on_path("xclip")
+    }
+
+    fn copy(&self, text: &str) -> std::io::Result<()> {
+        pipe_to("xclip", &["-selection", "clipboard"], text)
+    }
+}
+
+struct Xsel;
+
+impl ClipboardTool for Xsel {
+    fn is_available(&self) -> bool {
+        is_set("DISPLAY") && on_path("xsel")
+    }
+
+    fn copy(&self, text: &str) -> std::io::Result<()> {
+        pipe_to("xsel", &["--clipboard", "--input"], text)
+    }
+}
+
+struct Pbcopy;
+
+impl ClipboardTool for Pbcopy {
+    fn is_available(&self) -> bool {
+        on_path("pbcopy")
+    }
+
+    fn copy(&self, text: &str) -> std::io::Result<()> {
+        pipe_to("pbcopy", &[], text)
+    }
+}
+
+/// Over SSH the tools would copy on the remote host, out of the client's reach.
+fn is_ssh() -> bool {
+    is_set("SSH_CONNECTION")
+}
+
+/// In a multiplexer server started before the desktop session, display
+/// variables are unset and the tools that need them can only fail.
+fn is_set(var: &str) -> bool {
+    std::env::var_os(var).is_some_and(|value| !value.is_empty())
+}
+
+/// Whether a file named `bin` is in one of the `PATH` directories.
+fn on_path(bin: &str) -> bool {
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(bin).is_file()))
+}
+
+/// Run `bin` with `args`, write `text` to its stdin, and fail unless it exits 0.
+fn pipe_to(bin: &str, args: &[&str], text: &str) -> std::io::Result<()> {
+    use std::io::{Error, Write};
     use std::process::{Command, Stdio};
-    let mut child = match Command::new(bin)
+    let mut child = Command::new(bin)
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn()
-    {
-        Ok(c) => c,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
-        Err(e) => return Err(e),
-    };
+        .spawn()?;
     // Close stdin (drop) before waiting so the tool sees EOF.
     {
         let mut stdin = child.stdin.take().expect("piped stdin");
@@ -138,7 +206,7 @@ fn run_clipboard_tool(bin: &str, args: &[&str], text: &str) -> std::io::Result<b
     }
     let status = child.wait()?;
     if status.success() {
-        Ok(true)
+        Ok(())
     } else {
         Err(Error::other(format!("{bin} exited with {status}")))
     }
@@ -221,7 +289,13 @@ fn install_panic_hook() {
 
 #[cfg(test)]
 mod tests {
-    use super::base64_encode;
+    use super::{base64_encode, on_path};
+
+    #[test]
+    fn on_path_finds_only_installed_commands() {
+        assert!(on_path("sh"));
+        assert!(!on_path("no-such-command-on-any-path"));
+    }
 
     #[test]
     fn base64_matches_known_vectors() {
